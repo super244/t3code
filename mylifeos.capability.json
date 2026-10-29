@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "project": "t3code",
+  "owner": "luca",
+  "capabilities": [
+    {
+      "id": "t3code.watch",
+      "title": "T3 Code watch",
+      "summary": "What T3 Code's agents are doing without opening the app: projects and threads with branch, session status, pending approvals and questions, linked pull requests and recent runs; which threads wait on you; and where this fork stands against upstream (pingdotgg) and super244/t3code from local refs. Read-only: the live database is opened read-only, and driving threads stays in T3 Code.",
+      "type": "observer",
+      "version": "1.0.0",
+      "transport": {
+        "kind": "mcp-stdio",
+        "command": ["python3", "scripts/t3_mcp.py"],
+        "cwd": ".",
+        "serverName": "t3"
+      },
+      "auth": {
+        "kind": "none",
+        "note": "reads ~/.t3/userdata (T3_USERDATA) read-only and this checkout's git refs"
+      },
+      "permissions": ["t3-state:read", "git-refs:read"],
+      "risk": "low",
+      "sideEffects": [],
+      "idempotency": "read-only",
+      "secretsRef": [],
+      "startMode": "on-demand",
+      "shutdownMode": "stdin-eof",
+      "resourceProfile": "light",
+      "timeout": 20000,
+      "supportedContracts": ["mcp/2025-03-26"],
+      "evidenceSchema": "T3 Code projection tables (projection_threads, orchestration_v2_projection_runs)",
+      "consumers": ["jarvis", "aios"],
+      "examples": [
+        {
+          "tool": "needs_you",
+          "arguments": {},
+          "says": "threads waiting on an approval, a question or a plan"
+        },
+        {
+          "tool": "fork_status",
+          "arguments": {},
+          "says": "commits ahead of and behind upstream and the fork"
+        }
+      ]
+    },
+    {
+      "id": "t3code.app",
+      "title": "T3 Code",
+      "summary": "The running T3 Code server and web client (:3773).",
+      "type": "app",
+      "version": "1.0.0",
+      "transport": { "kind": "http", "url": "http://127.0.0.1:3773/" },
+      "risk": "low",
+      "startMode": "service",
+      "consumers": ["aios"]
+    }
+  ]
+}
