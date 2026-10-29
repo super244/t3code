@@ -1,3 +1,4 @@
+/* agent-watermark: model=claude-opus-5-5; effort=low; duration=30m; seat=claude-code; date=2026-10-28 */
 /* agent-watermark: model=gpt-6.1-sol; effort=high; duration=7m; seat=codex; date=2026-10-15 */
 /* agent-watermark: model=gpt-6.1-sol; effort=high; duration=15m; seat=codex; date=2026-10-14 */
 /* agent-watermark: model=haiku-5.5; effort=high; duration=10m; seat=claude-code; date=2026-10-12 */
@@ -182,7 +183,7 @@ describe("UsageService", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.live("replaces collapsed Claude history and cache with every original transcript row", () =>
+  it.live("replaces collapsed Claude history and cache with the transcript's responses", () =>
     Effect.gen(function* () {
       const { transcript, settings, home } = yield* setup;
       const layers = serviceLayers({ prefix: "restore-row-accounting", home, settings });
@@ -215,12 +216,12 @@ describe("UsageService", () => {
         NodeFSP.writeFile(NodePath.join(config.stateDir, "usage-scan-cache.json"), oldCache),
       );
       const service = yield* UsageService.make.pipe(Effect.provide(layers));
-      assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 145);
+      assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 70);
       const restarted = yield* UsageService.make.pipe(Effect.provide(layers));
-      assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 145);
+      assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 70);
       yield* Effect.promise(() => NodeFSP.unlink(transcript));
       const retained = yield* UsageService.make.pipe(Effect.provide(layers));
-      assert.strictEqual(totalOutputTokens(yield* retained.readSummary(WINDOW)), 145);
+      assert.strictEqual(totalOutputTokens(yield* retained.readSummary(WINDOW)), 70);
     }).pipe(Effect.scoped),
   );
 
@@ -420,7 +421,7 @@ describe("UsageService", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.live("preserves original Claude row accounting on incremental scans and across files", () =>
+  it.live("counts a Claude response once, at its final size, across rescans and copies", () =>
     Effect.gen(function* () {
       const { transcript, settings, home } = yield* setup;
       yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 5)));
@@ -437,10 +438,12 @@ describe("UsageService", () => {
           claudeLine(1, 5),
         ),
       );
+      // The streamed partial (5) in a resumed-session copy must not win over
+      // the final row (70), whichever file is read first.
       const revised = yield* service.readSummary(WINDOW);
-      assert.strictEqual(totalOutputTokens(revised), 150);
-      assert.strictEqual(revised.buckets[0]?.totals.uncachedInputTokens, 40);
-      assert.strictEqual(revised.buckets[0]?.records, 4);
+      assert.strictEqual(totalOutputTokens(revised), 70);
+      assert.strictEqual(revised.buckets[0]?.totals.uncachedInputTokens, 10);
+      assert.strictEqual(revised.buckets[0]?.records, 1);
       assert.deepStrictEqual((yield* service.readSummary(WINDOW)).buckets, revised.buckets);
     }).pipe(Effect.scoped),
   );

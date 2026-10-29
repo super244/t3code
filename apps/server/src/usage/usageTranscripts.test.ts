@@ -1,3 +1,4 @@
+/* agent-watermark: model=claude-opus-5-5; effort=low; duration=30m; seat=claude-code; date=2026-10-28 */
 /* agent-watermark: model=gpt-6.1-sol; effort=high; duration=7m; seat=codex; date=2026-10-15 */
 /* agent-watermark: model=gemini-3.8-flash; effort=high; duration=25m; seat=antigravity; date=2026-10-14 */
 /* agent-watermark: model=gpt-6.1-sol; effort=high; duration=15m; seat=codex; date=2026-10-14 */
@@ -40,7 +41,7 @@ function claudeLine(overrides: {
 }
 
 describe("parseClaudeLine", () => {
-  it("extracts token totals without suppressing repeated message IDs", () => {
+  it("extracts token totals and keys the row by its message", () => {
     const record = parseClaudeLine(claudeLine({ messageId: "msg_1", contentType: "text" }));
 
     expect(record).not.toBeNull();
@@ -53,19 +54,18 @@ describe("parseClaudeLine", () => {
       outputTokens: 286,
       reasoningTokens: 0,
     });
-    expect(record?.dedupeKey).toBeNull();
+    expect(record?.dedupeKey).toBe("msg_1:");
   });
 
-  it("preserves the original per-row counters when message IDs repeat", () => {
+  it("gives every content-block row of one response the same key", () => {
     const text = parseClaudeLine(
       claudeLine({ messageId: "same", contentType: "text", outputTokens: 10 }),
     )!;
     const tool = parseClaudeLine(
       claudeLine({ messageId: "same", contentType: "tool_use", outputTokens: 150 }),
     )!;
-    expect(text.dedupeKey).toBeNull();
-    expect(tool.dedupeKey).toBeNull();
-    expect(text.totals.outputTokens + tool.totals.outputTokens).toBe(160);
+    expect(text.dedupeKey).toBe("same:");
+    expect(tool.dedupeKey).toBe(text.dedupeKey);
   });
 
   it("extracts one-hour writes and thinking as subsets, not extra tokens", () => {

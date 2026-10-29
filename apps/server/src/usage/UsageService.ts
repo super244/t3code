@@ -1,3 +1,4 @@
+/* agent-watermark: model=claude-opus-5-5; effort=low; duration=30m; seat=claude-code; date=2026-10-28 */
 /* agent-watermark: model=gpt-6.1-sol; effort=high; duration=20m; seat=codex; date=2026-10-17 */
 /* agent-watermark: model=gpt-6.1-sol; effort=high; duration=7m; seat=codex; date=2026-10-15 */
 /* agent-watermark: model=gpt-6.1-sol; effort=high; duration=15m; seat=codex; date=2026-10-14 */
@@ -73,9 +74,10 @@ import {
   encodeScanCache,
   pruneScanCache,
   type ScanCache,
+  type WithinFileSeen,
 } from "./usageScanCache.ts";
 import { decodeUsageHistory, mergeUsageHistoryRecords, usageHistoryRoot } from "./usageHistory.ts";
-import { type UsageRecord } from "./usageTranscripts.ts";
+import { isMoreComplete, type UsageRecord } from "./usageTranscripts.ts";
 
 const decodeClaudeUsageSettings = Schema.decodeUnknownEffect(ClaudeSettings);
 const decodeCodexUsageSettings = Schema.decodeUnknownEffect(CodexSettings);
@@ -582,7 +584,7 @@ export const make = Effect.gen(function* () {
       // seen set spans the cached base, the new lines, and the tail so a
       // resumed parse dedupes exactly like a full one.
       const base = parsed.resumed && cached !== undefined ? cached.records : [];
-      const seen = new Set<string>();
+      const seen: WithinFileSeen = new Map();
       const records = dedupeWithinFile([...base, ...parsed.records], seen);
       const tailRecords = dedupeWithinFile(parsed.tailRecords, seen);
 
@@ -819,6 +821,18 @@ export const make = Effect.gen(function* () {
         fileSystem.readDirectory(path).pipe(Effect.orElseSucceed(() => [] as readonly string[])),
     );
 
+    // A resumed or forked Claude session copies earlier rows into another
+    // transcript, sometimes only the streamed partial. Count each key once,
+    // from whichever file holds its most complete record.
+    const completest = new Map<string, UsageRecord>();
+    for (const { files } of scannedDirs) {
+      for (const record of files?.flatMap((file) => file.records) ?? []) {
+        if (record.dedupeKey === null) continue;
+        const kept = completest.get(record.dedupeKey);
+        if (!kept || isMoreComplete(record, kept)) completest.set(record.dedupeKey, record);
+      }
+    }
+
     const sources: UsageSource[] = [];
     const livePaths = new Set<string>();
     const walkedRoots: string[] = [];
@@ -870,6 +884,7 @@ export const make = Effect.gen(function* () {
         scannedFiles += 1;
         const project = projectOf(provider, dir, file.path);
         for (const record of file.records) {
+          if (record.dedupeKey !== null && completest.get(record.dedupeKey) !== record) continue;
           // Only sessions that contributed in-window count: the mtime slack
           // admits boundary files whose records fall outside the range.
           if (!aggregator.add(record, sourceId)) continue;

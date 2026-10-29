@@ -1,3 +1,4 @@
+/* agent-watermark: model=claude-opus-5-5; effort=low; duration=30m; seat=claude-code; date=2026-10-28 */
 /* agent-watermark: model=gpt-6.1-sol; effort=high; duration=20m; seat=codex; date=2026-10-17 */
 /* agent-watermark: model=gpt-6.1-sol; effort=high; duration=7m; seat=codex; date=2026-10-15 */
 /* agent-watermark: model=gemini-3.8-flash; effort=high; duration=25m; seat=antigravity; date=2026-10-14 */
@@ -25,7 +26,7 @@ import * as NodePath from "node:path";
 import type { UsageProviderKind } from "@t3tools/contracts";
 
 import { GUARD_LENGTH, type TranscriptParsePosition } from "./usageTranscriptReader.ts";
-import type { CodexScanState, UsageRecord } from "./usageTranscripts.ts";
+import { isMoreComplete, type CodexScanState, type UsageRecord } from "./usageTranscripts.ts";
 
 // v2: Codex fork-copy suppression changed what a file parses to, so v1
 // entries would keep serving double-counted records forever.
@@ -35,7 +36,9 @@ import type { CodexScanState, UsageRecord } from "./usageTranscripts.ts";
 // v5: preserve Claude snapshots and one-hour cache-write counters.
 // v6: Claude relay and proxy timestamp/cost fallback fields and unlisted rate fallbacks.
 // v7: Codex deduplication uses cumulative counters when present.
-const USAGE_SCAN_CACHE_VERSION = 10 as const;
+// v11: Claude rows carry their message/request key again; v10 entries counted
+// every content-block row of a response.
+const USAGE_SCAN_CACHE_VERSION = 11 as const;
 
 export interface CachedFile {
   readonly size: number;
@@ -379,32 +382,31 @@ export function pruneScanCache(cache: ScanCache, options: PruneOptions): number 
   return removed;
 }
 
+/** Where a kept record lives, so a more complete repeat can replace it. */
+export type WithinFileSeen = Map<string, { readonly rows: UsageRecord[]; readonly index: number }>;
+
 /**
  * Within-file de-duplication, applied before an entry is cached.
  *
- * Callers stitching an incremental parse together pass one `seen` set across
- * the line and tail record batches so the whole file stays deduplicated as a
- * unit; the set is mutated in place.
+ * A repeated key keeps one record: the most complete, since Claude rows
+ * streamed mid-response repeat the key with fewer output tokens. Callers
+ * stitching an incremental parse together pass one `seen` map across the line
+ * and tail record batches so the whole file stays deduplicated as a unit; the
+ * map, and arrays returned by earlier calls, are updated in place.
  */
 export function dedupeWithinFile(
   records: readonly UsageRecord[],
-  seen: Set<string> = new Set(),
+  seen: WithinFileSeen = new Map(),
 ): readonly UsageRecord[] {
   const kept: UsageRecord[] = [];
   for (const record of records) {
     if (record.dedupeKey !== null) {
-      const key =
-        record.provider === "claude"
-          ? JSON.stringify([
-              record.dedupeKey,
-              record.totals,
-              record.cacheCreation1hTokens,
-              record.pricingUnsupported,
-              record.reportedCostUsd,
-            ])
-          : record.dedupeKey;
-      if (seen.has(key)) continue;
-      seen.add(key);
+      const prior = seen.get(record.dedupeKey);
+      if (prior) {
+        if (isMoreComplete(record, prior.rows[prior.index]!)) prior.rows[prior.index] = record;
+        continue;
+      }
+      seen.set(record.dedupeKey, { rows: kept, index: kept.length });
     }
     kept.push(record);
   }

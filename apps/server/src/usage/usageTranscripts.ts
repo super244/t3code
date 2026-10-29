@@ -1,3 +1,4 @@
+/* agent-watermark: model=claude-opus-5-5; effort=low; duration=30m; seat=claude-code; date=2026-10-28 */
 /* agent-watermark: model=gemini-3.8-flash; effort=high; duration=25m; seat=antigravity; date=2026-10-17 */
 /* agent-watermark: model=gpt-6.1-sol; effort=high; duration=7m; seat=codex; date=2026-10-15 */
 /* agent-watermark: model=gemini-3.8-flash; effort=high; duration=25m; seat=antigravity; date=2026-10-14 */
@@ -72,6 +73,11 @@ export function totalTokens(totals: UsageTokenTotals): number {
   );
 }
 
+/** Of two rows for one request, the one recorded after streaming finished. */
+export function isMoreComplete(candidate: UsageRecord, kept: UsageRecord): boolean {
+  return totalTokens(candidate.totals) > totalTokens(kept.totals);
+}
+
 /**
  * Cheap substring gate applied before `JSON.parse`.
  *
@@ -105,8 +111,11 @@ function grokCostTicksToUsd(ticks: unknown): number | null {
 /**
  * Parses one line of a Claude Code transcript.
  *
- * Preserve the original Claude transcript-row accounting. Message IDs may repeat
- * across recorded usage rows; they are not grounds for suppressing consumption.
+ * Claude Code writes one row per assistant content block (thinking, text,
+ * tool_use), and every row repeats the usage of the whole API response; rows
+ * streamed before the response finished carry a smaller `output_tokens`.
+ * Summing rows roughly doubles real usage, so rows share a `dedupeKey` built
+ * from the message and request IDs and callers keep the most complete one.
  */
 export function parseClaudeLine(line: string): UsageRecord | null {
   let parsed: unknown;
@@ -219,6 +228,9 @@ export function parseClaudeLine(line: string): UsageRecord | null {
         ? record["session_id"]
         : "";
 
+  const messageId = typeof messageRecord["id"] === "string" ? messageRecord["id"] : null;
+  const requestId = typeof record["requestId"] === "string" ? record["requestId"] : null;
+
   const serverToolUsage = usageRecord["server_tool_use"];
   const hasUnpricedServerTools =
     typeof serverToolUsage === "object" &&
@@ -254,7 +266,8 @@ export function parseClaudeLine(line: string): UsageRecord | null {
       int(cacheCreation?.["ephemeral_1h_input_tokens"]),
     ),
     reportedCostUsd: typeof cost === "number" && Number.isFinite(cost) && cost >= 0 ? cost : null,
-    dedupeKey: null,
+    dedupeKey:
+      messageId === null && requestId === null ? null : `${messageId ?? ""}:${requestId ?? ""}`,
   };
 }
 

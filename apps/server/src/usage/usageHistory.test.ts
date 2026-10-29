@@ -1,3 +1,4 @@
+/* agent-watermark: model=claude-opus-5-5; effort=low; duration=30m; seat=claude-code; date=2026-10-28 */
 /* agent-watermark: model=gpt-6.1-sol; effort=high; duration=7m; seat=codex; date=2026-10-15 */
 import { describe, expect, it } from "@effect/vitest";
 import { decodeUsageHistory, mergeUsageHistoryRecords, usageHistoryRoot } from "./usageHistory.ts";
@@ -20,14 +21,42 @@ function record(id: string, output: number): UsageRecord {
 }
 
 describe("retained usage history", () => {
-  it("retains every recorded Claude row while keeping repeated scans idempotent", () => {
-    const first = record("same", 12);
-    const second = record("same", 8);
-    const rows = [first, second, second];
-    const merged = mergeUsageHistoryRecords([first], rows);
-    expect(merged).toHaveLength(3);
-    expect(merged.reduce((n, r) => n + r.totals.outputTokens, 0)).toBe(28);
+  it("counts one Claude response once while keeping repeated scans idempotent", () => {
+    const rows = [record("same", 12)];
+    const merged = mergeUsageHistoryRecords([record("same", 8)], rows);
+    expect(merged).toEqual(rows);
     expect(mergeUsageHistoryRecords(merged, rows)).toEqual(merged);
+  });
+
+  it("collapses the per-block rows a keyless v10 ledger stored for one response", () => {
+    const keyless = (output: number, cacheRead: number) => ({
+      ...record("lost", output),
+      totals: { ...record("lost", output).totals, cachedInputTokens: cacheRead },
+      dedupeKey: null,
+    });
+    // Two responses: the first logged as three content-block rows, the last
+    // streamed before its output count was final.
+    const rows = [keyless(5, 100), keyless(5, 100), keyless(40, 100), keyless(7, 300)];
+    const cache: ScanCache = new Map([
+      [
+        "/home/claude/projects/a/gone.jsonl",
+        {
+          provider: "claude",
+          size: 100,
+          mtimeMs: 100,
+          records: rows,
+          tailRecords: [],
+          position: { resumeOffset: 100, guardLength: 0, guardHash: 0, codexState: null },
+        },
+      ],
+    ]);
+    const v10 = { ...encodeScanCache(cache), version: 10, historyVersion: 2 };
+    const recovered = decodeUsageHistory(v10).get("/home/claude/projects/a/gone.jsonl")!.records;
+    expect(recovered.map((r) => r.totals.outputTokens)).toEqual([40, 7]);
+
+    // A live transcript's keyed parse supersedes the keyless rows for its requests.
+    const live = { ...keyless(40, 100), dedupeKey: "msg_1:req_1" };
+    expect(mergeUsageHistoryRecords(recovered, [live])).toEqual([live, recovered[1]]);
   });
 
   it("preserves separate anonymous requests with identical counters", () => {
@@ -73,7 +102,7 @@ describe("retained usage history", () => {
     };
     const decoded = decodeUsageHistory(old);
     expect(decoded.get("/home/claude/projects/a/s.jsonl")?.records[0]?.dedupeKey).toBe(
-      record("msg_a", 12).dedupeKey,
+      "msg_a:req_a",
     );
     expect(decodeUsageHistory({ ...old, version: 99 }).size).toBe(0);
     expect(decodeUsageHistory({ ...encoded, historyVersion: 1 }).size).toBe(1);

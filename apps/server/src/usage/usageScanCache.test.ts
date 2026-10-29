@@ -1,3 +1,4 @@
+/* agent-watermark: model=claude-opus-5-5; effort=low; duration=30m; seat=claude-code; date=2026-10-28 */
 /* agent-watermark: model=gpt-6.1-sol; effort=high; duration=60m; seat=codex; date=2026-10-15 */
 /* agent-watermark: model=gpt-6.1-sol; effort=high; duration=15m; seat=codex; date=2026-10-14 */
 import { describe, expect, it } from "@effect/vitest";
@@ -288,7 +289,7 @@ describe("dedupeWithinFile", () => {
     const decoded = decodeScanCache(JSON.parse(JSON.stringify(encodeScanCache(original))));
     expect(decoded.get("/a.jsonl")?.records[0]?.cacheCreation1hTokens).toBe(7);
   });
-  it("preserves revised Claude counters while removing identical snapshots", () => {
+  it("keeps the most complete row of a repeated Claude response", () => {
     const kept = dedupeWithinFile([
       record({ totals: { ...record().totals, outputTokens: 1 } }),
       record({ totals: { ...record().totals, outputTokens: 999 } }),
@@ -296,8 +297,9 @@ describe("dedupeWithinFile", () => {
       record({ totals: { ...record().totals, outputTokens: 999 } }),
     ]);
 
-    expect(kept).toHaveLength(3);
-    expect(kept[0]?.totals.outputTokens).toBe(1);
+    expect(kept).toHaveLength(2);
+    expect(kept[0]?.totals.outputTokens).toBe(999);
+    expect(kept[1]?.dedupeKey).toBe("msg_2:");
   });
 
   it("keeps every record that has no dedupe key", () => {
