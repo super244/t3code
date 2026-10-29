@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import IO, Any
 
 REPO = Path(__file__).resolve().parents[1]
-READ = {"readOnlyHint": True, "destructiveHint": False}
+READ = {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False}
 EMPTY = {"type": "object", "properties": {}, "additionalProperties": False}
 
 TOOLS: list[dict[str, Any]] = [
