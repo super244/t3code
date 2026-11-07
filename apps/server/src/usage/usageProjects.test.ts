@@ -71,6 +71,9 @@ describe("usage by project", () => {
           outputCostPerToken: 1e-3,
           cacheReadCostPerToken: 0,
           cacheCreationCostPerToken: 0,
+          cacheCreation1hCostPerToken: 0,
+          longContext: null,
+          fastMultiplier: null,
         },
       ],
     ]);

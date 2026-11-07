@@ -142,6 +142,7 @@ export class UsageProjectAggregator {
       record.totals,
       record.reportedCostUsd,
       this.#priceOverrides,
+      record,
     ).costUsd;
     entry.costUsd += recordCost;
     const model = entry.models.get(record.model) ?? { costUsd: 0, totalTokens: 0 };

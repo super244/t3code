@@ -17,10 +17,77 @@ export interface UsageRecord {
   readonly totals: UsageTokenTotals;
   readonly reportedCostUsd: number | null;
   /**
-   * Key for cross-file de-duplication, or `null` when the record is inherently
-   * unique and needs no dedup.
+   * Key for de-duplication within and across files, or `null` when the record
+   * is inherently unique. Records sharing a key describe one request; see
+   * {@link mergeUsageRecords}.
    */
   readonly dedupeKey: string | null;
+  /** Anthropic one-hour cache writes, a subset of `totals.cacheCreationTokens`. */
+  readonly cacheCreation1hTokens?: number;
+  /** Present when the provider served the request in fast mode. */
+  readonly speed?: "fast";
+}
+
+/**
+ * Combines two records of the same request (same `dedupeKey`).
+ *
+ * Claude Code streams a message into its transcript several times: the early
+ * lines carry the usage known at that point (output tokens still near zero)
+ * and the last carries the final count. Every counter only grows, so the
+ * field-wise maximum is the request's true usage whichever copy arrives first,
+ * including copies carried into a resumed or forked session's file.
+ */
+export function mergeUsageRecords(first: UsageRecord, next: UsageRecord): UsageRecord {
+  const a = first.totals;
+  const b = next.totals;
+  const oneHour = Math.max(first.cacheCreation1hTokens ?? 0, next.cacheCreation1hTokens ?? 0);
+  const reported =
+    first.reportedCostUsd === null
+      ? next.reportedCostUsd
+      : next.reportedCostUsd === null
+        ? first.reportedCostUsd
+        : Math.max(first.reportedCostUsd, next.reportedCostUsd);
+  return {
+    ...first,
+    totals: {
+      uncachedInputTokens: Math.max(a.uncachedInputTokens, b.uncachedInputTokens),
+      cachedInputTokens: Math.max(a.cachedInputTokens, b.cachedInputTokens),
+      cacheCreationTokens: Math.max(a.cacheCreationTokens, b.cacheCreationTokens),
+      outputTokens: Math.max(a.outputTokens, b.outputTokens),
+      reasoningTokens: Math.max(a.reasoningTokens, b.reasoningTokens),
+    },
+    reportedCostUsd: reported,
+    ...(oneHour > 0 ? { cacheCreation1hTokens: oneHour } : {}),
+    ...(first.speed === "fast" || next.speed === "fast" ? { speed: "fast" as const } : {}),
+  };
+}
+
+/**
+ * Collapses records that share a `dedupeKey` into one merged record, in place
+ * of the first occurrence, across every list given. Records without a key pass
+ * through untouched. Returns new lists in the same shape.
+ */
+export function mergeDuplicateRecords(
+  lists: ReadonlyArray<readonly UsageRecord[]>,
+): UsageRecord[][] {
+  const slots = new Map<string, { readonly list: UsageRecord[]; readonly index: number }>();
+  return lists.map((records) => {
+    const kept: UsageRecord[] = [];
+    for (const record of records) {
+      if (record.dedupeKey === null) {
+        kept.push(record);
+        continue;
+      }
+      const slot = slots.get(record.dedupeKey);
+      if (slot === undefined) {
+        slots.set(record.dedupeKey, { list: kept, index: kept.length });
+        kept.push(record);
+      } else {
+        slot.list[slot.index] = mergeUsageRecords(slot.list[slot.index]!, record);
+      }
+    }
+    return kept;
+  });
 }
 
 export const EMPTY_TOTALS: UsageTokenTotals = {
@@ -91,12 +158,18 @@ function grokCostTicksToUsd(ticks: unknown): number | null {
 /* Claude Code                                                                */
 /* -------------------------------------------------------------------------- */
 
+/** Claude Code's marker for locally generated messages that never reached the API. */
+const CLAUDE_SYNTHETIC_MODEL = "<synthetic>";
+
 /**
  * Parses one line of a Claude Code transcript.
  *
- * Claude Code logs each turn/content block with usage metrics. Keeping dedupeKey
- * null ensures each distinct turn and block recorded in transcripts contributes
- * to total consumption, matching Claude Code's native reporting.
+ * Claude Code writes one line per streamed content block, and each repeats
+ * the parent message's usage as known at that moment, so a request appears on
+ * several lines (twice on average on real data, with output tokens growing
+ * between them). Resumed and forked sessions copy earlier lines into their own
+ * file too. The dedupe key, message id plus request id, lets callers merge
+ * those copies into the one request they describe; see `mergeUsageRecords`.
  */
 export function parseClaudeLine(line: string): UsageRecord | null {
   let parsed: unknown;
@@ -122,9 +195,20 @@ export function parseClaudeLine(line: string): UsageRecord | null {
   if (timestampMs === null) return null;
 
   const model = typeof messageRecord["model"] === "string" ? messageRecord["model"] : "";
-  if (model.length === 0) return null;
+  if (model.length === 0 || model === CLAUDE_SYNTHETIC_MODEL) return null;
 
+  const messageId = typeof messageRecord["id"] === "string" ? messageRecord["id"] : null;
+  const requestId = typeof record["requestId"] === "string" ? record["requestId"] : null;
   const cost = record["costUSD"];
+  const cacheCreationTokens = int(usageRecord["cache_creation_input_tokens"]);
+  const cacheCreation = usageRecord["cache_creation"];
+  const cacheCreation1hTokens =
+    typeof cacheCreation === "object" && cacheCreation !== null
+      ? Math.min(
+          cacheCreationTokens,
+          int((cacheCreation as Record<string, unknown>)["ephemeral_1h_input_tokens"]),
+        )
+      : 0;
 
   return {
     provider: "claude",
@@ -134,13 +218,16 @@ export function parseClaudeLine(line: string): UsageRecord | null {
     totals: {
       uncachedInputTokens: int(usageRecord["input_tokens"]),
       cachedInputTokens: int(usageRecord["cache_read_input_tokens"]),
-      cacheCreationTokens: int(usageRecord["cache_creation_input_tokens"]),
+      cacheCreationTokens,
       outputTokens: int(usageRecord["output_tokens"]),
       // Anthropic folds thinking tokens into output and does not break them out.
       reasoningTokens: 0,
     },
     reportedCostUsd: typeof cost === "number" && Number.isFinite(cost) ? cost : null,
-    dedupeKey: null,
+    dedupeKey:
+      messageId === null && requestId === null ? null : `${messageId ?? ""}:${requestId ?? ""}`,
+    ...(cacheCreation1hTokens > 0 ? { cacheCreation1hTokens } : {}),
+    ...(usageRecord["speed"] === "fast" ? { speed: "fast" as const } : {}),
   };
 }
 

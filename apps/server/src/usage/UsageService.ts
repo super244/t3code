@@ -68,7 +68,7 @@ import {
   pruneScanCache,
   type ScanCache,
 } from "./usageScanCache.ts";
-import type { UsageRecord } from "./usageTranscripts.ts";
+import { mergeDuplicateRecords, type UsageRecord } from "./usageTranscripts.ts";
 
 const LITELLM_RATES_URL =
   "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json";
@@ -412,14 +412,13 @@ export const make = Effect.gen(function* () {
       // (size, mtime) would silently drop the file's usage until it changes.
       if (parsed === null) return [];
 
-      // Stored already de-duplicated within the file, which is 99% of all
-      // duplicates. The aggregator still runs the cross-file dedupe pass. One
-      // seen set spans the cached base, the new lines, and the tail so a
-      // resumed parse dedupes exactly like a full one.
+      // Stored already merged within the file, which is most duplicates. The
+      // cached base and the new lines merge together so a resumed parse
+      // matches a full one; the tentative tail stays apart (it is re-read
+      // later), and the scan's cross-file merge folds it in.
       const base = parsed.resumed && cached !== undefined ? cached.records : [];
-      const seen = new Set<string>();
-      const records = dedupeWithinFile([...base, ...parsed.records], seen);
-      const tailRecords = dedupeWithinFile(parsed.tailRecords, seen);
+      const records = dedupeWithinFile([...base, ...parsed.records]);
+      const tailRecords = dedupeWithinFile(parsed.tailRecords);
 
       fileCache.set(filePath, {
         size,
@@ -582,6 +581,14 @@ export const make = Effect.gen(function* () {
     const sources: UsageSource[] = [];
     const livePaths = new Set<string>();
     const walkedRoots: string[] = [];
+    // One request can appear in several files (a resumed or forked Claude
+    // session copies its history forward) and partially in each, so copies
+    // merge across the whole scan before anything is counted. A record stays
+    // with the first file that held it.
+    const mergedRecords = mergeDuplicateRecords(
+      scannedDirs.flatMap(({ files }) => (files ?? []).map((file) => file.records)),
+    );
+    let mergedIndex = 0;
 
     for (const { provider, dir, volumeId, files } of scannedDirs) {
       if (files === null) {
@@ -606,13 +613,14 @@ export const make = Effect.gen(function* () {
 
       for (const file of files) {
         livePaths.add(file.path);
+        const records = mergedRecords[mergedIndex++] ?? [];
         if (file.records.length === 0) {
           skippedFiles += 1;
           continue;
         }
         scannedFiles += 1;
         const project = projectOf(provider, dir, file.path);
-        for (const record of file.records) {
+        for (const record of records) {
           // Only sessions that contributed in-window count: the mtime slack
           // admits boundary files whose records fall outside the range.
           if (!aggregator.add(record)) continue;

@@ -21,14 +21,17 @@ import * as NodePath from "node:path";
 import type { UsageProviderKind } from "@t3tools/contracts";
 
 import { GUARD_LENGTH, type TranscriptParsePosition } from "./usageTranscriptReader.ts";
-import type { CodexScanState, UsageRecord } from "./usageTranscripts.ts";
+import { mergeDuplicateRecords, type CodexScanState, type UsageRecord } from "./usageTranscripts.ts";
 
 // v2: Codex fork-copy suppression changed what a file parses to, so v1
 // entries would keep serving double-counted records forever.
 // v3: entries carry the parse position and reducer state so a grown file
 // re-parses only its appended bytes instead of starting over.
 // v4: accurate Claude Code block token counting and Antigravity pricing.
-const USAGE_SCAN_CACHE_VERSION = 4 as const;
+// v5: Claude records carry a message dedupe key again (v4 counted every
+// streamed line, summing partial copies of one request), drop `<synthetic>`
+// placeholders, and keep one-hour cache writes and fast mode for pricing.
+const USAGE_SCAN_CACHE_VERSION = 5 as const;
 
 export interface CachedFile {
   readonly size: number;
@@ -63,6 +66,10 @@ type SerializedRecord = readonly [
   reasoningTokens: number,
   dedupeKey: string | null,
   reportedCostUsd: number | null,
+  /** Omitted together with `fast` when both are absent. */
+  cacheCreation1hTokens?: number,
+  /** 1 for a fast-mode request. */
+  fast?: 0 | 1,
 ];
 
 interface SerializedFile {
@@ -103,18 +110,22 @@ export function encodeScanCache(cache: ScanCache): SerializedCache {
     return next;
   };
 
-  const serializeRecord = (record: UsageRecord): SerializedRecord => [
-    record.timestampMs,
-    intern(models, modelIndex, record.model),
-    intern(sessions, sessionIndex, record.sessionId),
-    record.totals.uncachedInputTokens,
-    record.totals.cachedInputTokens,
-    record.totals.cacheCreationTokens,
-    record.totals.outputTokens,
-    record.totals.reasoningTokens,
-    record.dedupeKey,
-    record.reportedCostUsd,
-  ];
+  const serializeRecord = (record: UsageRecord): SerializedRecord => {
+    const row = [
+      record.timestampMs,
+      intern(models, modelIndex, record.model),
+      intern(sessions, sessionIndex, record.sessionId),
+      record.totals.uncachedInputTokens,
+      record.totals.cachedInputTokens,
+      record.totals.cacheCreationTokens,
+      record.totals.outputTokens,
+      record.totals.reasoningTokens,
+      record.dedupeKey,
+      record.reportedCostUsd,
+    ] as const;
+    if (record.cacheCreation1hTokens === undefined && record.speed === undefined) return row;
+    return [...row, record.cacheCreation1hTokens ?? 0, record.speed === "fast" ? 1 : 0];
+  };
 
   const files: Record<string, SerializedFile> = {};
   for (const [path, entry] of cache) {
@@ -182,6 +193,8 @@ export function decodeScanCache(document: unknown): ScanCache {
         reasoning,
         dedupeKey,
         reportedCostUsd,
+        cacheCreation1hTokens = 0,
+        fast = 0,
       ] = row as SerializedRecord;
 
       const model = typeof modelIndex === "number" ? models[modelIndex] : undefined;
@@ -193,7 +206,8 @@ export function decodeScanCache(document: unknown): ScanCache {
         !Number.isFinite(cached) ||
         !Number.isFinite(cacheCreation) ||
         !Number.isFinite(output) ||
-        !Number.isFinite(reasoning)
+        !Number.isFinite(reasoning) ||
+        !Number.isFinite(cacheCreation1hTokens)
       ) {
         return null;
       }
@@ -212,6 +226,8 @@ export function decodeScanCache(document: unknown): ScanCache {
         },
         reportedCostUsd: typeof reportedCostUsd === "number" ? reportedCostUsd : null,
         dedupeKey: typeof dedupeKey === "string" ? dedupeKey : null,
+        ...(cacheCreation1hTokens > 0 ? { cacheCreation1hTokens } : {}),
+        ...(fast === 1 ? { speed: "fast" as const } : {}),
       });
     }
     return records;
@@ -354,23 +370,10 @@ export function pruneScanCache(cache: ScanCache, options: PruneOptions): number 
 }
 
 /**
- * Within-file de-duplication, applied before an entry is cached.
- *
- * Callers stitching an incremental parse together pass one `seen` set across
- * the line and tail record batches so the whole file stays deduplicated as a
- * unit; the set is mutated in place.
+ * Within-file de-duplication, applied before an entry is cached: records
+ * sharing a dedupe key merge into one (see `mergeUsageRecords`), which keeps
+ * the cache small. The scan merges again across files.
  */
-export function dedupeWithinFile(
-  records: readonly UsageRecord[],
-  seen: Set<string> = new Set(),
-): readonly UsageRecord[] {
-  const kept: UsageRecord[] = [];
-  for (const record of records) {
-    if (record.dedupeKey !== null) {
-      if (seen.has(record.dedupeKey)) continue;
-      seen.add(record.dedupeKey);
-    }
-    kept.push(record);
-  }
-  return kept;
+export function dedupeWithinFile(records: readonly UsageRecord[]): readonly UsageRecord[] {
+  return mergeDuplicateRecords([records])[0]!;
 }

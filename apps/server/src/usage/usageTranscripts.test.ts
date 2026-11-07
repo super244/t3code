@@ -3,6 +3,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   GROK_COST_USD_TICKS_PER_DOLLAR,
   initialCodexScanState,
+  mergeDuplicateRecords,
   parseClaudeLine,
   parseCodexLine,
   parseGrokLine,
@@ -15,11 +16,14 @@ function claudeLine(overrides: {
   contentType: string;
   model?: string;
   outputTokens?: number;
+  oneHourWrites?: number;
+  speed?: string;
 }): string {
   return JSON.stringify({
     type: "assistant",
     timestamp: "2026-08-07T04:05:13.944Z",
     sessionId: "5a128faa-8253-489e-b935-6c08e8e670c0",
+    requestId: "req_1",
     cwd: "/home/theo/project",
     message: {
       id: overrides.messageId,
@@ -31,6 +35,11 @@ function claudeLine(overrides: {
         cache_creation_input_tokens: 66818,
         cache_read_input_tokens: 1000,
         output_tokens: overrides.outputTokens ?? 286,
+        cache_creation: {
+          ephemeral_1h_input_tokens: overrides.oneHourWrites ?? 0,
+          ephemeral_5m_input_tokens: 66818 - (overrides.oneHourWrites ?? 0),
+        },
+        ...(overrides.speed === undefined ? {} : { speed: overrides.speed }),
       },
     },
   });
@@ -50,17 +59,55 @@ describe("parseClaudeLine", () => {
       outputTokens: 286,
       reasoningTokens: 0,
     });
-    expect(record?.dedupeKey).toBeNull();
+    expect(record?.dedupeKey).toBe("msg_1:req_1");
+    expect(record?.cacheCreation1hTokens).toBeUndefined();
+    expect(record?.speed).toBeUndefined();
   });
 
-  it("gives every content block of one message the same dedupe key", () => {
-    // T3 Code writes one record per content block, each repeating the parent
-    // message's full usage. Summing them would overcount ~2.4x on real data.
-    const text = parseClaudeLine(claudeLine({ messageId: "msg_2", contentType: "text" }));
-    const toolUse = parseClaudeLine(claudeLine({ messageId: "msg_2", contentType: "tool_use" }));
+  it("collapses the streamed lines of one message into its final usage", () => {
+    // Claude Code writes a line per streamed content block, each with the
+    // usage known so far. Counting every line double counted input and cache
+    // on real data (2x total cost) while the first line alone undercounted
+    // output, so the copies merge to the field-wise maximum.
+    const lines = [
+      claudeLine({ messageId: "msg_2", contentType: "thinking", outputTokens: 8 }),
+      claudeLine({ messageId: "msg_2", contentType: "text", outputTokens: 135 }),
+      claudeLine({ messageId: "msg_2", contentType: "tool_use", outputTokens: 135 }),
+    ].map((line) => parseClaudeLine(line)!);
 
-    expect(text?.dedupeKey).toBe(toolUse?.dedupeKey);
-    expect(text?.totals).toEqual(toolUse?.totals);
+    const [merged] = mergeDuplicateRecords([lines]);
+    expect(merged).toHaveLength(1);
+    expect(merged?.[0]?.totals.outputTokens).toBe(135);
+    expect(merged?.[0]?.totals.cacheCreationTokens).toBe(66818);
+  });
+
+  it("merges a request copied into a resumed session's file", () => {
+    const original = parseClaudeLine(
+      claudeLine({ messageId: "msg_3", contentType: "text", outputTokens: 5 }),
+    )!;
+    const copied = parseClaudeLine(
+      claudeLine({ messageId: "msg_3", contentType: "text", outputTokens: 400 }),
+    )!;
+    const other = parseClaudeLine(claudeLine({ messageId: "msg_4", contentType: "text" }))!;
+
+    const [first, second] = mergeDuplicateRecords([[original], [copied, other]]);
+    expect(first?.map((record) => record.totals.outputTokens)).toEqual([400]);
+    expect(second?.map((record) => record.dedupeKey)).toEqual(["msg_4:req_1"]);
+  });
+
+  it("keeps one-hour cache writes and fast mode for pricing", () => {
+    const record = parseClaudeLine(
+      claudeLine({ messageId: "msg_5", contentType: "text", oneHourWrites: 60000, speed: "fast" }),
+    );
+
+    expect(record?.cacheCreation1hTokens).toBe(60000);
+    expect(record?.speed).toBe("fast");
+  });
+
+  it("drops local <synthetic> placeholders that never reached the API", () => {
+    expect(
+      parseClaudeLine(claudeLine({ messageId: "msg_6", contentType: "text", model: "<synthetic>" })),
+    ).toBeNull();
   });
 
   it("ignores records that are not assistant messages", () => {

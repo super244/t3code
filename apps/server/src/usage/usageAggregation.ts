@@ -167,6 +167,7 @@ export class UsageAggregator {
       record.totals,
       record.reportedCostUsd,
       this.#options.priceOverrides,
+      record,
     );
 
     bucket.totals = addTotals(bucket.totals, record.totals);
@@ -176,6 +177,7 @@ export class UsageAggregator {
       record.model,
       record.totals,
       this.#options.priceOverrides,
+      record,
     );
     bucket.records += 1;
     if (priced.costSource === "unpriced") bucket.unpricedRecords += 1;

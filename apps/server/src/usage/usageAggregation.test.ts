@@ -12,6 +12,9 @@ const rates: RateTable = new Map([
       outputCostPerToken: 5e-5,
       cacheReadCostPerToken: 1e-6,
       cacheCreationCostPerToken: 1.25e-5,
+      cacheCreation1hCostPerToken: 2e-5,
+      longContext: null,
+      fastMultiplier: null,
     },
   ],
 ]);

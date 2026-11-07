@@ -123,9 +123,19 @@ describe("scan cache round trip", () => {
     expect(decodeScanCache(JSON.parse(JSON.stringify(poisoned))).has("/a.jsonl")).toBe(false);
   });
 
+  it("keeps one-hour cache writes and fast mode across a round trip", () => {
+    const priced = record({ cacheCreation1hTokens: 7, speed: "fast" });
+    const restored = decodeScanCache(
+      JSON.parse(JSON.stringify(encodeScanCache(cacheWith([["/a.jsonl", 100, [priced]]])))),
+    );
+
+    expect(restored.get("/a.jsonl")?.records).toEqual([priced]);
+  });
+
   it("rejects a document from the previous cache version", () => {
     const encoded = encodeScanCache(cacheWith([["/a.jsonl", 100, [record()]]]));
-    const previous = { ...encoded, version: 2 };
+    // v4 entries counted every streamed Claude line; they must re-parse.
+    const previous = { ...encoded, version: 4 };
 
     expect(decodeScanCache(JSON.parse(JSON.stringify(previous))).size).toBe(0);
   });
@@ -281,15 +291,18 @@ describe("pruneScanCache with an unwalked root", () => {
 });
 
 describe("dedupeWithinFile", () => {
-  it("keeps the first record per dedupe key", () => {
+  it("keeps one record per dedupe key, with the request's final usage", () => {
+    // Claude Code writes a message's first streamed line with output still
+    // near zero; keeping that copy undercounted output roughly 2x on real data.
     const kept = dedupeWithinFile([
       record({ totals: { ...record().totals, outputTokens: 1 } }),
-      record({ totals: { ...record().totals, outputTokens: 999 } }),
       record({ dedupeKey: "msg_2:" }),
+      record({ totals: { ...record().totals, outputTokens: 999 } }),
     ]);
 
     expect(kept).toHaveLength(2);
-    expect(kept[0]?.totals.outputTokens).toBe(1);
+    expect(kept[0]?.totals.outputTokens).toBe(999);
+    expect(kept[1]?.dedupeKey).toBe("msg_2:");
   });
 
   it("keeps every record that has no dedupe key", () => {
