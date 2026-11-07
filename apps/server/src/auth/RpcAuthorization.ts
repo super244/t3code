@@ -138,6 +138,10 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.memoryList]: AuthOrchestrationReadScope,
   [WS_METHODS.memorySave]: AuthOrchestrationOperateScope,
   [WS_METHODS.memoryDelete]: AuthOrchestrationOperateScope,
+  // Skill authoring writes files on the server's machine.
+  [WS_METHODS.skillsCreate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.skillsUpdate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.skillsDelete]: AuthOrchestrationOperateScope,
   [WS_METHODS.terminalOpen]: AuthTerminalOperateScope,
   [WS_METHODS.terminalAttach]: AuthTerminalOperateScope,
   [WS_METHODS.terminalWrite]: AuthTerminalOperateScope,

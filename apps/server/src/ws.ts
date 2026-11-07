@@ -143,6 +143,7 @@ import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import { linkCreatedPullRequest } from "./git/linkCreatedPullRequest.ts";
 import * as ReviewService from "./review/ReviewService.ts";
 import { makeRaceHistoryStore } from "./race/RaceHistoryStore.ts";
+import { makeSkillAuthoring } from "./skills/SkillAuthoring.ts";
 import { resolveRaceBase } from "./race/raceBase.ts";
 import * as MemoryStore from "./memory/MemoryStore.ts";
 import { memoryForProject } from "@t3tools/shared/memory";
@@ -574,6 +575,7 @@ const makeWsRpcLayer = (
       const raceGit = yield* GitVcsDriver.GitVcsDriver;
       const raceFileSystem = yield* FileSystem.FileSystem;
       const racePath = yield* Path.Path;
+      const skillAuthoring = yield* makeSkillAuthoring;
       const lifecycleEvents = yield* ServerLifecycleEvents.ServerLifecycleEvents;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
@@ -2782,6 +2784,18 @@ const makeWsRpcLayer = (
             ),
             { "rpc.aggregate": "race" },
           ),
+        [WS_METHODS.skillsCreate]: (input) =>
+          observeRpcEffect(WS_METHODS.skillsCreate, skillAuthoring.create(input), {
+            "rpc.aggregate": "skills",
+          }),
+        [WS_METHODS.skillsUpdate]: (input) =>
+          observeRpcEffect(WS_METHODS.skillsUpdate, skillAuthoring.update(input), {
+            "rpc.aggregate": "skills",
+          }),
+        [WS_METHODS.skillsDelete]: (input) =>
+          observeRpcEffect(WS_METHODS.skillsDelete, skillAuthoring.delete(input), {
+            "rpc.aggregate": "skills",
+          }),
         [WS_METHODS.terminalOpen]: (input) =>
           observeRpcEffect(WS_METHODS.terminalOpen, terminalManager.open(input), {
             "rpc.aggregate": "terminal",

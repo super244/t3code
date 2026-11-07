@@ -105,6 +105,13 @@ import {
   MemoryListResult,
   MemorySaveInput,
 } from "./memory.ts";
+import {
+  SkillAuthoringError,
+  SkillCreateInput,
+  SkillDeleteInput,
+  SkillUpdateInput,
+  SkillWriteResult,
+} from "./skillInventory.ts";
 import { KeybindingsConfigError } from "./keybindings.ts";
 import {
   ClientOrchestrationCommand,
@@ -331,6 +338,10 @@ export const WS_METHODS = {
   memoryList: "memory.list",
   memorySave: "memory.save",
   memoryDelete: "memory.delete",
+  // Skill authoring methods
+  skillsCreate: "skills.create",
+  skillsUpdate: "skills.update",
+  skillsDelete: "skills.delete",
 
   // Terminal methods
   terminalOpen: "terminal.open",
@@ -1066,6 +1077,24 @@ const WsMemoryDeleteRpc = Rpc.make(WS_METHODS.memoryDelete, {
   error: Schema.Union([MemoryError, EnvironmentAuthorizationError]),
 });
 
+const WsSkillsCreateRpc = Rpc.make(WS_METHODS.skillsCreate, {
+  payload: SkillCreateInput,
+  success: SkillWriteResult,
+  error: Schema.Union([SkillAuthoringError, EnvironmentAuthorizationError]),
+});
+
+const WsSkillsUpdateRpc = Rpc.make(WS_METHODS.skillsUpdate, {
+  payload: SkillUpdateInput,
+  success: SkillWriteResult,
+  error: Schema.Union([SkillAuthoringError, EnvironmentAuthorizationError]),
+});
+
+const WsSkillsDeleteRpc = Rpc.make(WS_METHODS.skillsDelete, {
+  payload: SkillDeleteInput,
+  success: SkillWriteResult,
+  error: Schema.Union([SkillAuthoringError, EnvironmentAuthorizationError]),
+});
+
 const WsTerminalOpenRpc = Rpc.make(WS_METHODS.terminalOpen, {
   payload: TerminalOpenInput,
   success: TerminalSessionSnapshot,
@@ -1396,6 +1425,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsMemoryListRpc,
   WsMemorySaveRpc,
   WsMemoryDeleteRpc,
+  WsSkillsCreateRpc,
+  WsSkillsUpdateRpc,
+  WsSkillsDeleteRpc,
   WsTerminalOpenRpc,
   WsTerminalAttachRpc,
   WsTerminalWriteRpc,

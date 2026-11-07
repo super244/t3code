@@ -22,6 +22,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/unstable/process/ChildProcessSpawner";
+import { parse as parseYamlDocument } from "yaml";
 
 import { discoverClaudeSkills } from "../provider/Drivers/ClaudeSkills.ts";
 import { resolveCodexHomeLayout } from "../provider/Drivers/CodexHomeLayout.ts";
@@ -35,6 +36,7 @@ import {
 import { deriveProviderInstanceConfigMap } from "../provider/Layers/ProviderInstanceRegistryHydration.ts";
 import { mergeProviderInstanceEnvironment } from "../provider/ProviderInstanceEnvironment.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
+import { listSkillRootEntries, type SkillProjectRef, type SkillRootEntry } from "./SkillRoots.ts";
 
 const decodeCodexSettings = Schema.decodeUnknownOption(CodexSettings);
 const decodeClaudeSettings = Schema.decodeUnknownOption(ClaudeSettings);
@@ -183,9 +185,79 @@ const discoverInstanceSkills = Effect.fn("SkillInventory.discoverInstanceSkills"
   return [];
 });
 
+const FRONTMATTER_PATTERN = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
+
+function frontmatterDescription(contents: string): string | undefined {
+  const match = FRONTMATTER_PATTERN.exec(contents);
+  if (match?.[1] === undefined) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = parseYamlDocument(match[1]);
+  } catch {
+    return undefined;
+  }
+  if (typeof parsed !== "object" || parsed === null || !("description" in parsed)) return undefined;
+  const description = parsed.description;
+  return typeof description === "string" && description.trim().length > 0
+    ? description.trim()
+    : undefined;
+}
+
+/**
+ * Skills in one project's primary skills folder for one harness. Only the
+ * primary folder is listed so a shared folder such as `.claude/skills` is not
+ * repeated under every harness that also reads it.
+ */
+const discoverProjectSkills = Effect.fn("SkillInventory.discoverProjectSkills")(function* (
+  entry: SkillRootEntry,
+): Effect.fn.Return<
+  ReadonlyArray<SkillInventoryInstallation>,
+  never,
+  FileSystem.FileSystem | Path.Path
+> {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const root = entry.location.directory;
+  const folders = yield* fileSystem
+    .readDirectory(root)
+    .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+  const installations = yield* Effect.forEach([...folders].sort(), (folder) => {
+    const skillFilePath = path.join(root, folder, "SKILL.md");
+    return fileSystem.readFileString(skillFilePath).pipe(
+      Effect.map((content): SkillInventoryInstallation | undefined => {
+        const name = folder.trim();
+        if (name.length === 0) return undefined;
+        const description = frontmatterDescription(content);
+        return {
+          providerInstanceId: entry.location.providerInstanceId,
+          harness: entry.location.harness,
+          harnessDisplayName: entry.location.harnessDisplayName,
+          name,
+          ...(description ? { description } : {}),
+          directoryPath: path.join(root, folder),
+          skillFilePath,
+          content,
+          scope: "project",
+          ...(entry.location.projectId ? { projectId: entry.location.projectId } : {}),
+          ...(entry.location.projectTitle ? { projectTitle: entry.location.projectTitle } : {}),
+          editable: true,
+        };
+      }),
+      Effect.orElseSucceed(() => undefined),
+    );
+  });
+  return installations.filter((skill) => skill !== undefined);
+});
+
+/**
+ * Every enabled harness's global skills, plus each listed project's skills
+ * and the folders new skills can be written to.
+ */
 export const discoverGlobalSkillInventory = Effect.fn(
   "SkillInventory.discoverGlobalSkillInventory",
-)(function* (): Effect.fn.Return<
+)(function* (
+  projects: ReadonlyArray<SkillProjectRef> = [],
+): Effect.fn.Return<
   SkillInventory,
   never,
   | ChildProcessSpawner.ChildProcessSpawner
@@ -193,23 +265,54 @@ export const discoverGlobalSkillInventory = Effect.fn(
   | Path.Path
   | ServerSettingsService
 > {
+  const path = yield* Path.Path;
   const settingsService = yield* ServerSettingsService;
   const settings = yield* settingsService.getSettings.pipe(Effect.orDie);
   const providerInstances = deriveProviderInstanceConfigMap(settings);
-  const installations = yield* Effect.forEach(
-    Object.entries(providerInstances),
-    ([instanceId, instance]) => discoverInstanceSkills(instanceId, instance),
+  const [installations, entries] = yield* Effect.all(
+    [
+      Effect.forEach(
+        Object.entries(providerInstances),
+        ([instanceId, instance]) => discoverInstanceSkills(instanceId, instance),
+        { concurrency: "unbounded" },
+      ),
+      listSkillRootEntries(projects),
+    ],
     { concurrency: "unbounded" },
   );
 
+  const globalRootsByInstance = new Map<string, ReadonlySet<string>>();
+  for (const entry of entries) {
+    if (entry.location.scope === "global") {
+      globalRootsByInstance.set(entry.location.providerInstanceId, new Set(entry.roots));
+    }
+  }
+  const globalInstallations = installations
+    .flat()
+    .map(
+      (skill): SkillInventoryInstallation => ({
+        ...skill,
+        scope: "global",
+        editable:
+          globalRootsByInstance
+            .get(skill.providerInstanceId)
+            ?.has(path.dirname(path.resolve(skill.directoryPath))) ?? false,
+      }),
+    )
+    .sort(
+      (left, right) =>
+        left.harnessDisplayName.localeCompare(right.harnessDisplayName) ||
+        left.name.localeCompare(right.name),
+    );
+  const projectInstallations = (yield* Effect.forEach(
+    entries.filter((entry) => entry.location.scope === "project"),
+    discoverProjectSkills,
+    { concurrency: 8 },
+  )).flat();
+
   return {
     scannedAt: DateTime.formatIso(yield* DateTime.now),
-    installations: installations
-      .flat()
-      .sort(
-        (left, right) =>
-          left.harnessDisplayName.localeCompare(right.harnessDisplayName) ||
-          left.name.localeCompare(right.name),
-      ),
+    installations: [...globalInstallations, ...projectInstallations],
+    locations: entries.map((entry) => entry.location),
   };
 });

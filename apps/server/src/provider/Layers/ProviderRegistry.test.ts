@@ -1561,6 +1561,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, ServerSettingsModule.layerTest(), Te
             );
             yield* registry.refreshWorkspaceSnapshot({ instanceId, cwd: "/workspace" });
             assert.strictEqual(yield* Ref.get(snapshotCalls), 2);
+            // A forced refresh re-scans a cached cwd, e.g. after a skill file changed.
+            yield* registry.refreshWorkspaceSnapshot({ instanceId, cwd: "/workspace", force: true });
+            assert.strictEqual(yield* Ref.get(snapshotCalls), 3);
+            assert.strictEqual((yield* registry.getProviders)[0]?.workspaceSnapshots?.length, 1);
 
             yield* Ref.set(instancesRef, [rebuiltInstance]);
             yield* PubSub.publish(registryChanges, undefined);

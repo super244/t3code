@@ -48,9 +48,14 @@ export interface ProviderRegistryShape {
     instanceId: ProviderInstanceId,
   ) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
+  /**
+   * Scan one instance's skills and commands for a workspace cwd. Cached per
+   * cwd; `force` re-scans a cached cwd, e.g. after a skill file changed.
+   */
   readonly refreshWorkspaceSnapshot: (input: {
     readonly instanceId: ProviderInstanceId;
     readonly cwd: string;
+    readonly force?: boolean;
   }) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
   /**

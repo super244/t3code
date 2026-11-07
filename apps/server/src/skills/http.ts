@@ -4,6 +4,7 @@ import * as HttpApiBuilder from "effect/unstable/httpapi/HttpApiBuilder";
 
 import { annotateEnvironmentRequest, requireEnvironmentScope } from "../auth/http.ts";
 import { discoverGlobalSkillInventory } from "./SkillInventory.ts";
+import { readSkillProjects } from "./SkillRoots.ts";
 
 export const skillsHttpApiLayer = HttpApiBuilder.group(EnvironmentHttpApi, "skills", (handlers) =>
   Effect.succeed(
@@ -12,7 +13,7 @@ export const skillsHttpApiLayer = HttpApiBuilder.group(EnvironmentHttpApi, "skil
       Effect.fn("environment.skills.inventory")(function* (args) {
         yield* annotateEnvironmentRequest(args.endpoint.name);
         yield* requireEnvironmentScope(AuthOrchestrationReadScope);
-        return yield* discoverGlobalSkillInventory();
+        return yield* discoverGlobalSkillInventory(yield* readSkillProjects());
       }),
     ),
   ),
