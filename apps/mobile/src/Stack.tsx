@@ -1,3 +1,4 @@
+/* agent-watermark: model=gpt-6.1-sol; effort=high; duration=23m; seat=codex; date=2026-10-26 */
 /* agent-watermark: model=gpt-6.1-sol; effort=high; duration=24m; seat=codex; date=2026-10-19 */
 /* agent-watermark: model=gpt-6.1-sol; effort=high; duration=13m; seat=codex; date=2026-10-01 */
 import {
@@ -61,6 +62,7 @@ import { SettingsProjectGroupingRouteScreen } from "./features/settings/Settings
 import { SettingsRoutinesRouteScreen } from "./features/settings/SettingsRoutinesRouteScreen";
 import { SettingsRaceHistoryRouteScreen } from "./features/settings/SettingsRaceHistoryRouteScreen";
 import { SettingsSkillsRouteScreen } from "./features/settings/SettingsSkillsRouteScreen";
+import { SettingsMemoryRouteScreen } from "./features/settings/SettingsMemoryRouteScreen";
 import { UsageLimitAccountScreen } from "./features/usage/UsageLimitsPooled";
 import { UsageRouteScreen } from "./features/usage/UsageRouteScreen";
 import { SettingsRouteScreen } from "./features/settings/SettingsRouteScreen";
@@ -225,6 +227,11 @@ const SettingsContentStack = createNativeStackNavigator({
       options: {
         title: "Skills",
       },
+    }),
+    SettingsMemory: createNativeStackScreen({
+      screen: SettingsMemoryRouteScreen,
+      linking: "memory",
+      options: { title: "Memory" },
     }),
   },
 });

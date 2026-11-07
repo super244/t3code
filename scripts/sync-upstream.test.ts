@@ -1,4 +1,5 @@
 /* agent-watermark: model=gpt-6.1-sol; effort=high; duration=6m; seat=codex; date=2026-10-03 */
+/* agent-watermark: model=gpt-6.1-sol; effort=high; duration=15m; seat=codex; date=2026-10-26 */
 // @effect-diagnostics nodeBuiltinImport:off - Integration fixtures exercise real Git indexes, dirty worktrees, and atomic filesystem behavior.
 import * as NodeCrypto from "node:crypto";
 import * as NodeChildProcess from "node:child_process";
@@ -8,6 +9,7 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import {
   prepareCandidate,
+  prepareMergeCandidate,
   selectLatestNightly,
   selectMacAsset,
   verifyAsset,
@@ -36,6 +38,84 @@ async function fixture() {
   git(repo, "checkout", "main");
   return { root, repo, cache: NodePath.join(root, "cache") };
 }
+
+describe("upstream ancestry-preserving merges", () => {
+  it("merges upstream while retaining custom commits and the original checkout", async () => {
+    const { repo, cache } = await fixture();
+    await NodeFSP.writeFile(NodePath.join(repo, "custom.txt"), "custom upgrade\n");
+    git(repo, "add", "custom.txt");
+    git(repo, "commit", "-m", "custom feature");
+    await NodeFSP.writeFile(NodePath.join(repo, "untracked.txt"), "owner draft\n");
+    const before = git(repo, "status", "--porcelain");
+    const head = git(repo, "rev-parse", "HEAD");
+    const report = await prepareMergeCandidate(repo, "upstream", cache);
+    expect(report.status).toBe("ready-for-checks");
+    expect(await NodeFSP.readFile(NodePath.join(report.candidateDir, "shared.txt"), "utf8")).toBe(
+      "upstream shipped\n",
+    );
+    expect(await NodeFSP.readFile(NodePath.join(report.candidateDir, "custom.txt"), "utf8")).toBe(
+      "custom upgrade\n",
+    );
+    expect(report.sourceUntracked).toContain("untracked.txt");
+    expect(git(report.candidateDir, "rev-parse", "MERGE_HEAD")).toBe(report.upstream);
+    expect(git(repo, "rev-parse", "HEAD")).toBe(head);
+    expect(git(repo, "status", "--porcelain")).toBe(before);
+  });
+
+  it("retains conflict resolutions and reports newer source and upstream without replacing them", async () => {
+    const { repo, cache } = await fixture();
+    await NodeFSP.writeFile(NodePath.join(repo, "shared.txt"), "custom incompatible\n");
+    git(repo, "add", "shared.txt");
+    git(repo, "commit", "-m", "conflicting feature");
+    const first = await prepareMergeCandidate(repo, "upstream", cache);
+    expect(first.status).toBe("needs-resolution");
+    expect(first.conflicts).toEqual(["shared.txt"]);
+    await NodeFSP.writeFile(NodePath.join(first.candidateDir, "shared.txt"), "both features\n");
+    git(first.candidateDir, "add", "shared.txt");
+    expect((await prepareMergeCandidate(repo, "upstream", cache)).status).toBe("ready-for-checks");
+    git(repo, "checkout", "upstream");
+    await NodeFSP.writeFile(NodePath.join(repo, "shared.txt"), "new upstream\n");
+    git(repo, "add", ".");
+    git(repo, "commit", "-m", "next upstream");
+    const latest = git(repo, "rev-parse", "HEAD");
+    git(repo, "checkout", "main");
+    await NodeFSP.writeFile(NodePath.join(repo, "custom.txt"), "new source\n");
+    git(repo, "add", ".");
+    git(repo, "commit", "-m", "next custom feature");
+    const resumed = await prepareMergeCandidate(repo, "upstream", cache);
+    expect(resumed.status).toBe("source-advanced");
+    expect(resumed.candidateDir).toBe(first.candidateDir);
+    expect(resumed.pendingUpstream).toBe(latest);
+    expect(resumed.pendingSourceHead).toBe(git(repo, "rev-parse", "HEAD"));
+    expect(await NodeFSP.readFile(NodePath.join(first.candidateDir, "shared.txt"), "utf8")).toBe(
+      "both features\n",
+    );
+  });
+
+  it("refuses a new merge over dirty tracked source", async () => {
+    const { repo, cache } = await fixture();
+    await NodeFSP.writeFile(NodePath.join(repo, "custom.txt"), "unfinished owner work\n");
+    await expect(prepareMergeCandidate(repo, "upstream", cache)).rejects.toThrow(
+      "Commit tracked source changes",
+    );
+    expect(await NodeFSP.readFile(NodePath.join(repo, "custom.txt"), "utf8")).toBe(
+      "unfinished owner work\n",
+    );
+  });
+
+  it("does not call an aborted merge ready or ignore tracked edits after staging", async () => {
+    const { repo, cache } = await fixture();
+    const report = await prepareMergeCandidate(repo, "upstream", cache);
+    await NodeFSP.writeFile(NodePath.join(repo, "custom.txt"), "owner edit after staging\n");
+    const resumed = await prepareMergeCandidate(repo, "upstream", cache);
+    expect(resumed.status).toBe("source-advanced");
+    expect(resumed.sourceChanges).toEqual(["custom.txt"]);
+    git(report.candidateDir, "merge", "--abort");
+    await expect(prepareMergeCandidate(repo, "upstream", cache)).rejects.toThrow(
+      "merge was aborted",
+    );
+  });
+});
 
 describe("upstream customization staging", () => {
   it("retains local commits, staged/unstaged edits and new files while importing upstream", async () => {

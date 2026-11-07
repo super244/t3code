@@ -1,3 +1,4 @@
+/* agent-watermark: model=gpt-6.1-sol; effort=high; duration=12m; seat=codex; date=2026-10-26 */
 import { assert, describe, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -19,6 +20,29 @@ import * as DesktopUpdates from "./DesktopUpdates.ts";
 import { flushCallbacks, makeHarness } from "./updatesTestHarness.ts";
 
 describe("DesktopUpdates", () => {
+  it.effect("preserves custom builds across checks, channel changes and install requests", () => {
+    const harness = makeHarness({ appVersion: "0.1.2-preview.20261026.custom35" });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        assert.equal((yield* updates.getState).enabled, false);
+        assert.equal(
+          Option.getOrNull(yield* updates.disabledReason),
+          "This custom build updates through verified source merges to preserve your upgrades.",
+        );
+        yield* TestClock.adjust(Duration.minutes(5));
+        assert.equal((yield* updates.check("manual")).checked, false);
+        yield* updates.setChannel("nightly");
+        assert.equal((yield* updates.download).accepted, false);
+        assert.equal((yield* updates.install).accepted, false);
+        assert.equal(harness.checkCount(), 0);
+        assert.equal(harness.downloadCount(), 0);
+        assert.equal(harness.quitAndInstalls(), 0);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
   it("preserves complete causes for update poller and event failures", () => {
     const cause = Cause.combine(
       Cause.fail(new Error("updater failed")),

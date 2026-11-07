@@ -1,4 +1,5 @@
 <!-- agent-watermark: model=haiku-5.5; effort=high; duration=70m; seat=claude-code; date=2026-10-12 -->
+<!-- agent-watermark: model=gpt-6.1-sol; effort=high; duration=18m; seat=codex; date=2026-10-26 -->
 <!-- agent-watermark: model=gpt-6.1-sol; effort=high; duration=22m; seat=codex; date=2026-10-03 -->
 
 # Updating T3 Code
@@ -25,6 +26,12 @@ start with a read-only copy of your threads; Alpha's data is not changed. If the
 install says Nightly is running, quit it and install again.
 
 ## Before you update
+
+Custom builds use a source merge and rebuild to keep their extra features.
+Their desktop binary updater is disabled, including manual channel switching,
+because an official binary would replace those features. Request a custom
+upgrade when you want newer upstream changes; the previous working app is
+retained for rollback.
 
 Server updates restart the connection and can interrupt active agents and
 terminal commands. Saved threads, settings, and project files remain.

@@ -1,4 +1,5 @@
 /* agent-watermark: model=opus-5.5; effort=high; duration=6m; seat=claude-code; date=2026-10-22 */
+/* agent-watermark: model=gpt-6.1-sol; effort=high; duration=23m; seat=codex; date=2026-10-26 */
 import type { EnvironmentId } from "@t3tools/contracts";
 import { BrainIcon } from "lucide-react";
 import { useState } from "react";
@@ -57,6 +58,7 @@ export function MemorySettings() {
           </p>
           {environment ? (
             <MemoryPanel
+              key={environment.environmentId}
               environmentId={environment.environmentId as EnvironmentId}
               projects={environmentProjects}
             />

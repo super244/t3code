@@ -1,3 +1,4 @@
+/* agent-watermark: model=gpt-6.1-sol; effort=high; duration=23m; seat=codex; date=2026-10-26 */
 /* agent-watermark: model=opus-5.5; effort=high; duration=5m; seat=claude-code; date=2026-10-19 */
 /* agent-watermark: model=gpt-6.1-sol; effort=high; duration=125m; seat=codex; date=2026-10-14 */
 /* agent-watermark: model=haiku-5.5; effort=high; duration=25m; seat=claude-code; date=2026-10-13 */
@@ -1326,6 +1327,7 @@ const makeWsRpcLayer = (
             shellResumeCompletionMarker: true,
             routineOverlapProtection: true,
             routineDailyLaunchLimit: true,
+            memoryRevisionProtection: true,
             routineBulkActions: true,
             ...(fileManagerRevealKind === undefined
               ? {}
@@ -2739,6 +2741,9 @@ const makeWsRpcLayer = (
             WS_METHODS.memorySave,
             memory.save({
               ...(input.id !== undefined ? { id: input.id } : {}),
+              ...(input.expectedRevision !== undefined
+                ? { expectedRevision: input.expectedRevision }
+                : {}),
               scope: input.scope,
               projectId: input.scope === "project" ? (input.projectId ?? null) : null,
               text: input.text,
@@ -2751,7 +2756,7 @@ const makeWsRpcLayer = (
         [WS_METHODS.memoryDelete]: (input) =>
           observeRpcEffect(
             WS_METHODS.memoryDelete,
-            memory.remove(input.id).pipe(
+            memory.remove(input.id, input.expectedRevision).pipe(
               Effect.flatMap((removed) =>
                 removed
                   ? Effect.void

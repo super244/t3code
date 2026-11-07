@@ -1,7 +1,14 @@
 /* agent-watermark: model=opus-5.5; effort=high; duration=10m; seat=claude-code; date=2026-10-22 */
+/* agent-watermark: model=gpt-6.1-sol; effort=high; duration=23m; seat=codex; date=2026-10-26 */
 import * as Schema from "effect/Schema";
 
-import { IsoDateTime, ProjectId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  IsoDateTime,
+  NonNegativeInt,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 
 /**
  * Persistent memory: short facts that outlive a thread. A project's memory
@@ -35,6 +42,8 @@ export const MemoryEntry = Schema.Struct({
   author: Schema.NullOr(Schema.String),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
+  /** Old files have revision zero. Revisions protect edits across devices. */
+  revision: Schema.optional(NonNegativeInt),
 });
 export type MemoryEntry = typeof MemoryEntry.Type;
 
@@ -52,6 +61,7 @@ export type MemoryListResult = typeof MemoryListResult.Type;
 export const MemorySaveInput = Schema.Struct({
   /** Edits that entry; a new entry when absent. */
   id: Schema.optional(TrimmedNonEmptyString),
+  expectedRevision: Schema.optional(NonNegativeInt),
   scope: MemoryScope,
   projectId: Schema.optional(Schema.NullOr(ProjectId)),
   text: MemoryText,
@@ -60,6 +70,7 @@ export type MemorySaveInput = typeof MemorySaveInput.Type;
 
 export const MemoryDeleteInput = Schema.Struct({
   id: TrimmedNonEmptyString,
+  expectedRevision: Schema.optional(NonNegativeInt),
 });
 export type MemoryDeleteInput = typeof MemoryDeleteInput.Type;
 

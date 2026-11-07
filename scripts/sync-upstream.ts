@@ -1,4 +1,5 @@
 /* agent-watermark: model=gpt-6.1-sol; effort=high; duration=6m; seat=codex; date=2026-10-03 */
+/* agent-watermark: model=gpt-6.1-sol; effort=high; duration=15m; seat=codex; date=2026-10-26 */
 // @effect-diagnostics nodeBuiltinImport:off globalFetch:off - Standalone Git/download bootstrap uses Node's private index environment, filesystem atomic rename, and native fetch before any application runtime.
 import { HostProcessArchitecture } from "@t3tools/shared/hostProcess";
 import * as DateTime from "effect/DateTime";
@@ -12,6 +13,137 @@ import * as NodeURL from "node:url";
 
 const OFFICIAL_REPOSITORY = "https://github.com/pingdotgg/t3code.git";
 const RELEASE_API = "https://api.github.com/repos/pingdotgg/t3code/releases/latest";
+
+interface MergeCandidateReport {
+  sourceHead: string;
+  upstream: string;
+  candidateDir: string;
+  status: "needs-resolution" | "ready-for-checks" | "source-advanced";
+  conflicts: string[];
+  pendingUpstream: string | null;
+  pendingSourceHead: string | null;
+  sourceUntracked: string[];
+  sourceChanges: string[];
+}
+
+/** A real merge retains upstream ancestry, renames and deletions. Keep the old
+ * patch candidates intact: they may contain weeks of manually resolved ports. */
+export async function prepareMergeCandidate(repo: string, targetRef: string, cacheDir: string) {
+  await NodeFSP.mkdir(cacheDir, { recursive: true });
+  const head = git(repo, ["rev-parse", "HEAD"]);
+  const upstream = git(repo, ["rev-parse", `${targetRef}^{commit}`]);
+  const statusPath = NodePath.join(cacheDir, "merge-status.json");
+  const conflictsIn = (directory: string) =>
+    git(directory, ["diff", "--name-only", "--diff-filter=U", "-z"]).split("\0").filter(Boolean);
+  const sourceUntracked = git(repo, ["ls-files", "--others", "--exclude-standard", "-z"])
+    .split("\0")
+    .filter(Boolean);
+  const sourceChanges = git(repo, ["diff", "HEAD", "--name-only", "-z"])
+    .split("\0")
+    .filter(Boolean);
+  let retained: MergeCandidateReport | undefined;
+  try {
+    retained = JSON.parse(await NodeFSP.readFile(statusPath, "utf8")) as MergeCandidateReport;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  if (retained) {
+    const root = git(retained.candidateDir, ["rev-parse", "--show-toplevel"]);
+    if ((await NodeFSP.realpath(root)) !== (await NodeFSP.realpath(retained.candidateDir))) {
+      throw new Error("Retained merge candidate is not its own worktree.");
+    }
+    // An aborted merge is not a clean integration. Nor is a checkout moved to
+    // another commit: require the pinned upstream as a parent or MERGE_HEAD.
+    const parents = git(retained.candidateDir, ["rev-list", "--parents", "HEAD"]).split(/\s+/);
+    if (!parents.includes(retained.upstream)) {
+      let merging: string;
+      try {
+        merging = git(retained.candidateDir, ["rev-parse", "--verify", "MERGE_HEAD"]);
+      } catch {
+        throw new Error("The retained upstream merge was aborted; it is not ready for checks.");
+      }
+      if (merging !== retained.upstream) throw new Error("The retained merge target changed.");
+    }
+    const conflicts = conflictsIn(retained.candidateDir);
+    const report: MergeCandidateReport = {
+      ...retained,
+      conflicts,
+      sourceUntracked,
+      sourceChanges,
+      pendingUpstream: upstream === retained.upstream ? null : upstream,
+      pendingSourceHead: head === retained.sourceHead ? null : head,
+      status:
+        head !== retained.sourceHead || sourceChanges.length > 0
+          ? "source-advanced"
+          : conflicts.length > 0
+            ? "needs-resolution"
+            : "ready-for-checks",
+    };
+    await atomicJson(statusPath, report);
+    return report;
+  }
+  if (sourceChanges.length > 0) {
+    throw new Error(
+      "Commit tracked source changes before staging an upstream merge; nothing was changed.",
+    );
+  }
+  const candidateDir = NodePath.join(
+    cacheDir,
+    `merge-${head.slice(0, 12)}-${upstream.slice(0, 12)}`,
+  );
+  git(repo, ["worktree", "add", "--detach", candidateDir, head]);
+  try {
+    git(candidateDir, [
+      "-c",
+      "user.name=T3 Custom Sync",
+      "-c",
+      "user.email=t3-custom-sync@localhost",
+      "merge",
+      "--no-commit",
+      "--no-ff",
+      upstream,
+    ]);
+  } catch (error) {
+    if (conflictsIn(candidateDir).length === 0) throw error;
+  }
+  const conflicts = conflictsIn(candidateDir);
+  const report: MergeCandidateReport = {
+    sourceHead: head,
+    upstream,
+    candidateDir,
+    status: conflicts.length > 0 ? "needs-resolution" : "ready-for-checks",
+    conflicts,
+    pendingUpstream: null,
+    pendingSourceHead: null,
+    sourceUntracked,
+    sourceChanges,
+  };
+  await atomicJson(statusPath, report);
+  return report;
+}
+
+export async function syncCustomSource(repo: string) {
+  const root = git(repo, ["rev-parse", "--show-toplevel"]);
+  if (git(root, ["remote", "get-url", "origin"]) !== OFFICIAL_REPOSITORY) {
+    throw new Error("origin must point to the official pingdotgg/t3code repository.");
+  }
+  const cacheDir = NodePath.join(
+    NodeOS.homedir(),
+    ".cache",
+    "t3code-upstream",
+    NodeCrypto.createHash("sha256").update(root).digest("hex").slice(0, 16),
+    "merge-v2",
+  );
+  await NodeFSP.mkdir(cacheDir, { recursive: true });
+  const lock = NodePath.join(cacheDir, "sync.lock");
+  await NodeFSP.mkdir(lock);
+  try {
+    git(root, ["fetch", "--no-tags", "origin", "+refs/heads/main:refs/remotes/origin/main"]);
+    return await prepareMergeCandidate(root, "origin/main", cacheDir);
+  } finally {
+    await NodeFSP.rmdir(lock);
+  }
+}
 
 function git(repo: string, args: string[], env: NodeJS.ProcessEnv = process.env) {
   const result = NodeChildProcess.spawnSync("git", ["-C", repo, ...args], {
@@ -329,7 +461,11 @@ if (
   process.argv[1] &&
   NodePath.resolve(process.argv[1]) === NodeURL.fileURLToPath(import.meta.url)
 ) {
-  const run = process.argv.includes("--releases-only") ? downloadUpstreamReleases : syncUpstream;
+  const run = process.argv.includes("--merge-source-only")
+    ? syncCustomSource
+    : process.argv.includes("--releases-only")
+      ? downloadUpstreamReleases
+      : syncUpstream;
   run(process.cwd()).then(
     (report) => process.stdout.write(`${JSON.stringify(report, null, 2)}\n`),
     (error: unknown) => {

@@ -1,4 +1,5 @@
 /* agent-watermark: model=opus-5.5; effort=high; duration=10m; seat=claude-code; date=2026-10-22 */
+/* agent-watermark: model=gpt-6.1-sol; effort=high; duration=23m; seat=codex; date=2026-10-26 */
 import type {
   MemoryEntry,
   MemoryScope,
@@ -21,6 +22,7 @@ export const MEMORY_BRIEF_MAX_CHARS = 6_000;
 
 export interface MemorySaveRequest {
   readonly id?: string | undefined;
+  readonly expectedRevision?: number | undefined;
   readonly scope: MemoryScope;
   readonly projectId: ProjectId | null;
   readonly text: string;
@@ -63,12 +65,34 @@ export function saveMemoryEntry(
   if (request.id !== undefined) {
     const existing = entries.find((entry) => entry.id === request.id);
     if (!existing) return { kind: "missing", id: request.id };
+    if (
+      request.expectedRevision !== undefined &&
+      request.expectedRevision !== (existing.revision ?? 0)
+    ) {
+      return {
+        kind: "invalid",
+        reason:
+          "This memory changed since you opened it. Refresh and review the latest version before saving.",
+      };
+    }
+    if (
+      !sameScope(existing, request.scope, projectId) &&
+      entries.filter((item) => sameScope(item, request.scope, projectId)).length >=
+        MEMORY_MAX_ENTRIES_PER_SCOPE
+    ) {
+      return {
+        kind: "invalid",
+        reason:
+          "This scope already has 200 memories. Forget one before moving another memory here.",
+      };
+    }
     const entry: MemoryEntry = {
       ...existing,
       scope: request.scope,
       projectId,
       text,
       updatedAt: now,
+      revision: (existing.revision ?? 0) + 1,
     };
     return {
       kind: "saved",
@@ -83,7 +107,11 @@ export function saveMemoryEntry(
       normalizeText(entry.text) === normalizeText(text),
   );
   if (duplicate) {
-    const entry: MemoryEntry = { ...duplicate, updatedAt: now };
+    const entry: MemoryEntry = {
+      ...duplicate,
+      updatedAt: now,
+      revision: (duplicate.revision ?? 0) + 1,
+    };
     return {
       kind: "saved",
       entry,
@@ -101,6 +129,7 @@ export function saveMemoryEntry(
     author: request.author,
     createdAt: now,
     updatedAt: now,
+    revision: 1,
   };
   const inScope = entries
     .filter((item) => sameScope(item, request.scope, projectId))
@@ -145,6 +174,42 @@ export function searchMemory(
     const text = entry.text.toLowerCase();
     return words.every((word) => text.includes(word));
   });
+}
+
+/** Shared desktop/mobile filters. A project filter is exact; only the global
+ * filter includes Everywhere memory, so moving an entry has a visible result. */
+export function selectMemory(
+  entries: ReadonlyArray<MemoryEntry>,
+  options: {
+    readonly query?: string;
+    readonly scope?: MemoryScope;
+    readonly projectId?: ProjectId;
+    readonly source?: MemorySource;
+    readonly sort?: "newest" | "oldest";
+  },
+): MemoryEntry[] {
+  const words = (options.query ?? "")
+    .normalize("NFKC")
+    .toLocaleLowerCase()
+    .split(/\s+/)
+    .filter(Boolean);
+  return entries
+    .filter((entry) => {
+      if (options.scope && entry.scope !== options.scope) return false;
+      if (options.projectId && (entry.scope !== "project" || entry.projectId !== options.projectId))
+        return false;
+      if (options.source && entry.source !== options.source) return false;
+      const searchable =
+        `${entry.text} ${entry.author ?? (entry.source === "user" ? "You" : "Agent")}`
+          .normalize("NFKC")
+          .toLocaleLowerCase();
+      return words.every((word) => searchable.includes(word));
+    })
+    .toSorted((left, right) => {
+      const order =
+        left.updatedAt.localeCompare(right.updatedAt) || left.id.localeCompare(right.id);
+      return options.sort === "oldest" ? order : -order;
+    });
 }
 
 /**

@@ -1,3 +1,4 @@
+/* agent-watermark: model=gpt-6.1-sol; effort=high; duration=12m; seat=codex; date=2026-10-26 */
 import {
   DesktopUpdateChannelSchema,
   type DesktopRuntimeInfo,
@@ -245,6 +246,7 @@ function shouldBroadcastDownloadProgress(
 }
 
 function getAutoUpdateDisabledReason(args: {
+  appVersion: string;
   isDevelopment: boolean;
   isPackaged: boolean;
   platform: NodeJS.Platform;
@@ -252,6 +254,11 @@ function getAutoUpdateDisabledReason(args: {
   disabledByEnv: boolean;
   hasUpdateFeedConfig: boolean;
 }): string | null {
+  // Official binaries cannot carry a fork's source changes. Custom builds must
+  // be rebuilt from a verified upstream merge instead of switching feeds.
+  if (/(?:[.-])custom\d*(?:[.-]|$)/i.test(args.appVersion)) {
+    return "This custom build updates through verified source merges to preserve your upgrades.";
+  }
   if (!args.hasUpdateFeedConfig) {
     return "Automatic updates are not available because no update feed is configured.";
   }
@@ -339,6 +346,7 @@ export const make = Effect.gen(function* () {
     const hasFeedConfig = yield* hasUpdateFeedConfig;
     return Option.fromNullishOr(
       getAutoUpdateDisabledReason({
+        appVersion: environment.appVersion,
         isDevelopment: environment.isDevelopment,
         isPackaged: environment.isPackaged,
         platform: environment.platform,

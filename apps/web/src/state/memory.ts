@@ -1,4 +1,5 @@
 /* agent-watermark: model=opus-5.5; effort=high; duration=3m; seat=claude-code; date=2026-10-22 */
+/* agent-watermark: model=gpt-6.1-sol; effort=high; duration=23m; seat=codex; date=2026-10-26 */
 import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
@@ -32,6 +33,7 @@ export const memoryEnvironment = {
     tag: WS_METHODS.memoryList,
     // Agents save from their sessions too, so a list on screen re-reads now and then.
     staleTimeMs: 15_000,
+    refreshIntervalMs: 30_000,
     refreshTrigger: ({ environmentId }) => memoryRevision(environmentId),
   }),
   save: createEnvironmentRpcCommand(connectionAtomRuntime, {

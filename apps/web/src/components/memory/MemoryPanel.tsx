@@ -1,4 +1,5 @@
 /* agent-watermark: model=opus-5.5; effort=high; duration=25m; seat=claude-code; date=2026-10-22 */
+/* agent-watermark: model=gpt-6.1-sol; effort=high; duration=23m; seat=codex; date=2026-10-26 */
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   type AtomCommandResult,
@@ -12,12 +13,13 @@ import {
   type ProjectId,
   ThreadId,
 } from "@t3tools/contracts";
-import { searchMemory } from "@t3tools/shared/memory";
+import { selectMemory } from "@t3tools/shared/memory";
 import { useNavigate } from "@tanstack/react-router";
-import { BotIcon, BrainIcon, PencilIcon, Trash2Icon, UserIcon } from "lucide-react";
+import { BotIcon, BrainIcon, PencilIcon, RefreshCwIcon, Trash2Icon, UserIcon } from "lucide-react";
 import { type KeyboardEvent, useMemo, useState } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
+import { useServerConfigs } from "../../state/entities";
 import { memoryEnvironment } from "../../state/memory";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -57,6 +59,7 @@ export function MemoryPanel({
   projects: ReadonlyArray<MemoryPanelProject>;
   projectId?: ProjectId | null;
 }) {
+  const canEdit = useServerConfigs().get(environmentId)?.memoryRevisionProtection === true;
   const list = useEnvironmentQuery(
     memoryEnvironment.list({
       environmentId,
@@ -64,7 +67,30 @@ export function MemoryPanel({
     }),
   );
   const [query, setQuery] = useState("");
-  const entries = useMemo(() => searchMemory(list.data?.entries ?? [], query), [list.data, query]);
+  // Keep the editing snapshot outside the result list so filtering, refreshes
+  // and deletions on another device cannot destroy an unsaved draft.
+  const [editing, setEditing] = useState<MemoryEntry | null>(null);
+  const [scopeFilter, setScopeFilter] = useState("all");
+  const [sourceFilter, setSourceFilter] = useState("all");
+  const [sort, setSort] = useState("newest");
+  const [page, setPage] = useState({ key: "", limit: 25 });
+  const filterKey = JSON.stringify([query, scopeFilter, sourceFilter, sort]);
+  const limit = page.key === filterKey ? page.limit : 25;
+  const matches = useMemo(
+    () =>
+      selectMemory(list.data?.entries ?? [], {
+        query,
+        ...(scopeFilter === GLOBAL
+          ? { scope: "global" as const }
+          : scopeFilter !== "all"
+            ? { projectId: scopeFilter as ProjectId }
+            : {}),
+        ...(sourceFilter === "agent" || sourceFilter === "user" ? { source: sourceFilter } : {}),
+        sort: sort === "oldest" ? "oldest" : "newest",
+      }),
+    [list.data, query, scopeFilter, sourceFilter, sort],
+  );
+  const entries = useMemo(() => matches.slice(0, limit), [matches, limit]);
   const projectTitle = useMemo(
     () => new Map(projects.map((project) => [project.id as string, project.title])),
     [projects],
@@ -115,15 +141,81 @@ export function MemoryPanel({
         scopeOptions={scopeOptions}
         defaultScope={projectId ?? GLOBAL}
       />
-      {total > 3 ? (
+      {editing ? (
+        <section className="space-y-2" aria-label="Editing memory">
+          <h3 className="text-sm font-medium">Editing memory</h3>
+          <ul className="rounded-xl border border-border">
+            <MemoryRow
+              key={editing.id}
+              environmentId={environmentId}
+              entry={editing}
+              scopeOptions={scopeOptions}
+              canEdit={canEdit}
+              startEditing
+              onClose={() => setEditing(null)}
+            />
+          </ul>
+        </section>
+      ) : null}
+      {!canEdit ? (
+        <p className="text-xs text-muted-foreground">
+          Update this computer's server to edit or forget memories with conflict protection.
+        </p>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-2">
         <Input
           type="search"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="Search memory"
+          placeholder="Search facts or authors"
           aria-label="Search memory"
           className="max-w-sm"
         />
+        <div className="w-48">
+          <RaceSelect
+            ariaLabel="Filter memory scope"
+            value={scopeFilter}
+            onChange={setScopeFilter}
+            options={[{ value: "all", label: "All scopes" }, ...scopeOptions]}
+          />
+        </div>
+        <div className="w-36">
+          <RaceSelect
+            ariaLabel="Filter memory author"
+            value={sourceFilter}
+            onChange={setSourceFilter}
+            options={[
+              { value: "all", label: "All authors" },
+              { value: "user", label: "You" },
+              { value: "agent", label: "Agents" },
+            ]}
+          />
+        </div>
+        <div className="w-36">
+          <RaceSelect
+            ariaLabel="Sort memory"
+            value={sort}
+            onChange={setSort}
+            options={[
+              { value: "newest", label: "Newest first" },
+              { value: "oldest", label: "Oldest first" },
+            ]}
+          />
+        </div>
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label="Refresh memory"
+          onClick={list.refresh}
+          disabled={list.isPending}
+        >
+          <RefreshCwIcon />
+        </Button>
+      </div>
+      {list.data !== null ? (
+        <p className="text-xs text-muted-foreground" role="status">
+          {matches.length} of {total} memories match · Showing {entries.length}
+        </p>
       ) : null}
       {list.error ? (
         <p className="text-sm text-destructive">Memory could not be read: {list.error}</p>
@@ -136,7 +228,20 @@ export function MemoryPanel({
           {projectId ? "this project" : "a project"} starts with it.
         </p>
       ) : entries.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No memory matches “{query}”.</p>
+        <p className="text-sm text-muted-foreground">
+          No memory matches these filters.{" "}
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              setQuery("");
+              setScopeFilter("all");
+              setSourceFilter("all");
+            }}
+          >
+            Clear filters
+          </Button>
+        </p>
       ) : (
         groups.map((group) => (
           <section
@@ -149,12 +254,28 @@ export function MemoryPanel({
             </h3>
             <ul className="flex min-w-0 flex-col divide-y divide-border/60 rounded-xl border border-border/70 bg-card/40">
               {group.entries.map((entry) => (
-                <MemoryRow key={entry.id} environmentId={environmentId} entry={entry} />
+                <MemoryRow
+                  key={entry.id}
+                  environmentId={environmentId}
+                  entry={entry}
+                  scopeOptions={scopeOptions}
+                  canEdit={canEdit && editing === null}
+                  onEdit={() => setEditing(entry)}
+                />
               ))}
             </ul>
           </section>
         ))
       )}
+      {matches.length > entries.length ? (
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => setPage({ key: filterKey, limit: limit + 25 })}
+        >
+          Show more memories
+        </Button>
+      ) : null}
     </div>
   );
 }
@@ -204,6 +325,7 @@ function MemoryComposer({
       }}
     >
       <Textarea
+        disabled={saving}
         value={text}
         onChange={(event) => setText(event.target.value)}
         onKeyDown={(event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -220,6 +342,7 @@ function MemoryComposer({
       <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
         <div className="w-56 min-w-0">
           <RaceSelect
+            disabled={saving}
             ariaLabel="Memory scope"
             value={scopeValue}
             options={scopeOptions}
@@ -234,18 +357,46 @@ function MemoryComposer({
   );
 }
 
-function MemoryRow({ environmentId, entry }: { environmentId: EnvironmentId; entry: MemoryEntry }) {
+function MemoryRow({
+  environmentId,
+  entry,
+  scopeOptions,
+  canEdit,
+  startEditing = false,
+  onEdit,
+  onClose,
+}: {
+  environmentId: EnvironmentId;
+  entry: MemoryEntry;
+  scopeOptions: ReadonlyArray<{ value: string; label: string }>;
+  canEdit: boolean;
+  startEditing?: boolean;
+  onEdit?: () => void;
+  onClose?: () => void;
+}) {
   const navigate = useNavigate();
   const save = useAtomCommand(memoryEnvironment.save, { reportFailure: false });
   const remove = useAtomCommand(memoryEnvironment.remove, { reportFailure: false });
-  const [draft, setDraft] = useState<string | null>(null);
+  const [draft, setDraft] = useState<{ text: string; scope: string; revision: number } | null>(
+    startEditing
+      ? { text: entry.text, scope: entry.projectId ?? GLOBAL, revision: entry.revision ?? 0 }
+      : null,
+  );
   const [busy, setBusy] = useState(false);
+  function close() {
+    setDraft(null);
+    onClose?.();
+  }
 
   async function commitEdit() {
-    const text = draft?.trim();
-    if (!text || busy) return;
-    if (text === entry.text) {
-      setDraft(null);
+    const text = draft?.text.trim();
+    if (!text || !draft || busy || !canEdit) return;
+    if (
+      text === entry.text &&
+      draft.scope === (entry.projectId ?? GLOBAL) &&
+      draft.revision === (entry.revision ?? 0)
+    ) {
+      close();
       return;
     }
     setBusy(true);
@@ -253,8 +404,9 @@ function MemoryRow({ environmentId, entry }: { environmentId: EnvironmentId; ent
       environmentId,
       input: {
         id: entry.id,
-        scope: entry.scope,
-        projectId: entry.projectId,
+        expectedRevision: draft.revision,
+        scope: draft.scope === GLOBAL ? "global" : "project",
+        projectId: draft.scope === GLOBAL ? null : (draft.scope as ProjectId),
         text,
       },
     });
@@ -264,17 +416,21 @@ function MemoryRow({ environmentId, entry }: { environmentId: EnvironmentId; ent
       if (message) toastManager.add({ type: "error", title: "Not saved", description: message });
       return;
     }
-    setDraft(null);
+    close();
   }
 
   async function forget() {
+    if (busy || !canEdit) return;
     const confirmed =
       (await requestConfirmDialog(`Forget this memory?\n\n${entry.text}`, {
         variant: "destructive",
       })) ?? window.confirm(`Forget this memory?\n\n${entry.text}`);
     if (!confirmed) return;
     setBusy(true);
-    const result = await remove({ environmentId, input: { id: entry.id } });
+    const result = await remove({
+      environmentId,
+      input: { id: entry.id, expectedRevision: entry.revision ?? 0 },
+    });
     setBusy(false);
     if (result._tag === "Failure") {
       const message = failureMessage(result);
@@ -293,25 +449,41 @@ function MemoryRow({ environmentId, entry }: { environmentId: EnvironmentId; ent
         ) : (
           <div className="flex min-w-0 flex-col gap-2">
             <Textarea
-              value={draft}
+              disabled={busy}
+              value={draft.text}
               autoFocus
               rows={2}
               maxLength={MEMORY_TEXT_MAX_CHARS}
               aria-label="Edit memory"
-              onChange={(event) => setDraft(event.target.value)}
+              onChange={(event) => setDraft({ ...draft, text: event.target.value })}
               onKeyDown={(event: KeyboardEvent<HTMLTextAreaElement>) => {
-                if (event.key === "Escape") setDraft(null);
+                if (event.key === "Escape" && !busy) close();
                 if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
                   event.preventDefault();
                   void commitEdit();
                 }
               }}
             />
+            <RaceSelect
+              ariaLabel="Edit memory scope"
+              disabled={busy}
+              value={draft.scope}
+              options={
+                scopeOptions.some((option) => option.value === draft.scope)
+                  ? scopeOptions
+                  : [...scopeOptions, { value: draft.scope, label: "Removed project" }]
+              }
+              onChange={(scope) => setDraft({ ...draft, scope })}
+            />
             <div className="flex justify-end gap-2">
-              <Button size="sm" variant="ghost" onClick={() => setDraft(null)}>
+              <Button size="sm" variant="ghost" disabled={busy} onClick={close}>
                 Cancel
               </Button>
-              <Button size="sm" disabled={busy || !draft.trim()} onClick={() => void commitEdit()}>
+              <Button
+                size="sm"
+                disabled={busy || !canEdit || !draft.text.trim()}
+                onClick={() => void commitEdit()}
+              >
                 Save
               </Button>
             </div>
@@ -348,8 +520,16 @@ function MemoryRow({ environmentId, entry }: { environmentId: EnvironmentId; ent
             size="icon-sm"
             variant="ghost"
             aria-label="Edit memory"
-            disabled={busy}
-            onClick={() => setDraft(entry.text)}
+            disabled={busy || !canEdit}
+            onClick={() =>
+              onEdit
+                ? onEdit()
+                : setDraft({
+                    text: entry.text,
+                    scope: entry.projectId ?? GLOBAL,
+                    revision: entry.revision ?? 0,
+                  })
+            }
           >
             <PencilIcon />
           </Button>
@@ -357,7 +537,7 @@ function MemoryRow({ environmentId, entry }: { environmentId: EnvironmentId; ent
             size="icon-sm"
             variant="ghost"
             aria-label="Forget memory"
-            disabled={busy}
+            disabled={busy || !canEdit}
             onClick={() => void forget()}
           >
             <Trash2Icon />

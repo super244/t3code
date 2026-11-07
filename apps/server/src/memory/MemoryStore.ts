@@ -1,4 +1,5 @@
 /* agent-watermark: model=opus-5.5; effort=high; duration=15m; seat=claude-code; date=2026-10-22 */
+/* agent-watermark: model=gpt-6.1-sol; effort=high; duration=23m; seat=codex; date=2026-10-26 */
 import {
   MemoryEntry,
   MemoryError,
@@ -47,6 +48,7 @@ function lockFor(filePath: string): Semaphore.Semaphore {
 
 export interface MemorySaveCommand {
   readonly id?: string | undefined;
+  readonly expectedRevision?: number | undefined;
   readonly scope: MemoryScope;
   readonly projectId: ProjectId | null;
   readonly text: string;
@@ -61,7 +63,7 @@ export class MemoryStore extends Context.Service<
     readonly list: () => Effect.Effect<ReadonlyArray<MemoryEntry>, MemoryError>;
     readonly save: (command: MemorySaveCommand) => Effect.Effect<MemoryEntry, MemoryError>;
     /** Resolves false when no entry had that id. */
-    readonly remove: (id: string) => Effect.Effect<boolean, MemoryError>;
+    readonly remove: (id: string, expectedRevision?: number) => Effect.Effect<boolean, MemoryError>;
   }
 >()("t3/memory/MemoryStore") {}
 
@@ -123,10 +125,22 @@ export const makeMemoryStore = (stateDir: string) =>
             return outcome.entry;
           }),
         ),
-      remove: (id) =>
+      remove: (id, expectedRevision) =>
         lock.withPermits(1)(
           Effect.gen(function* () {
             const memory = yield* read;
+            const existing = memory.entries.find((entry) => entry.id === id);
+            if (
+              existing &&
+              expectedRevision !== undefined &&
+              expectedRevision !== (existing.revision ?? 0)
+            ) {
+              return yield* new MemoryError({
+                operation: "delete",
+                detail:
+                  "This memory changed since you opened it. Refresh and review the latest version before deleting.",
+              });
+            }
             const entries = memory.entries.filter((entry) => entry.id !== id);
             if (entries.length === memory.entries.length) return false;
             yield* write({ version: 1, entries });

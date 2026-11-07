@@ -1,4 +1,5 @@
 /* agent-watermark: model=opus-5.5; effort=high; duration=5m; seat=claude-code; date=2026-10-22 */
+/* agent-watermark: model=gpt-6.1-sol; effort=high; duration=23m; seat=codex; date=2026-10-26 */
 import { ProjectId, ThreadId, type MemoryEntry } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -9,6 +10,7 @@ import {
   memoryForProject,
   saveMemoryEntry,
   searchMemory,
+  selectMemory,
 } from "./memory.ts";
 
 const tally = ProjectId.make("project-tally");
@@ -41,6 +43,61 @@ const save = (
 };
 
 describe("saveMemoryEntry", () => {
+  it("does not silently evict a fact when moving memory into a full scope", () => {
+    const project = save([], "project fact");
+    const full = Array.from({ length: MEMORY_MAX_ENTRIES_PER_SCOPE }, (_, index) => ({
+      ...project.entry,
+      id: `global-${index}`,
+      scope: "global" as const,
+      projectId: null,
+      text: `global fact ${index}`,
+    }));
+    const moved = saveMemoryEntry(
+      [...full, project.entry],
+      {
+        id: project.entry.id,
+        scope: "global",
+        projectId: null,
+        text: project.entry.text,
+        source: "user",
+        threadId: null,
+        author: null,
+      },
+      project.entry.updatedAt,
+      nextId,
+    );
+    expect(moved).toMatchObject({
+      kind: "invalid",
+      reason: expect.stringContaining("200 memories"),
+    });
+    expect(full).toHaveLength(MEMORY_MAX_ENTRIES_PER_SCOPE);
+  });
+  it("rejects stale edits even when changes share a timestamp, and upgrades legacy entries", () => {
+    const first = save([], "original");
+    const { revision: _revision, ...legacy } = first.entry;
+    const edited = save([legacy], "latest", { id: legacy.id, expectedRevision: 0 });
+    expect(edited.entry.revision).toBe(1);
+    const stale = saveMemoryEntry(
+      edited.entries,
+      {
+        id: legacy.id,
+        expectedRevision: 0,
+        scope: "project",
+        projectId: tally,
+        text: "stale",
+        source: "user",
+        threadId: null,
+        author: null,
+      },
+      legacy.updatedAt,
+      nextId,
+    );
+    expect(stale).toMatchObject({
+      kind: "invalid",
+      reason: expect.stringContaining("changed since"),
+    });
+    expect(edited.entries[0]?.text).toBe("latest");
+  });
   it("adds, then refreshes a repeated fact instead of duplicating it", () => {
     const first = save([], "Run tests with npm test.");
     const again = save(
@@ -124,6 +181,35 @@ describe("saveMemoryEntry", () => {
     const projectEntries = entries.filter((entry) => entry.scope === "project");
     expect(projectEntries).toHaveLength(MEMORY_MAX_ENTRIES_PER_SCOPE);
     expect(entries.some((entry) => entry.scope === "global")).toBe(true);
+  });
+});
+
+describe("selectMemory", () => {
+  it("combines exact scope, project and author filters without changing the input", () => {
+    const a = save([], "Use pnpm", {}, "2026-10-22T10:00:00Z");
+    const b = save(
+      a.entries,
+      "Keep replies short",
+      { scope: "global", source: "user", author: null },
+      "2026-10-22T11:00:00Z",
+    );
+    const c = save(b.entries, "Use bun", { projectId: other }, "2026-10-22T12:00:00Z");
+    expect(
+      selectMemory(c.entries, { query: "haiku pnpm", projectId: tally, source: "agent" }).map(
+        (entry) => entry.id,
+      ),
+    ).toEqual([a.entry.id]);
+    expect(selectMemory(c.entries, { scope: "global" }).map((entry) => entry.id)).toEqual([
+      b.entry.id,
+    ]);
+    expect(selectMemory(c.entries, { projectId: tally, scope: "global" })).toEqual([]);
+    expect(selectMemory(c.entries, { sort: "oldest" }).map((entry) => entry.id)).toEqual([
+      a.entry.id,
+      b.entry.id,
+      c.entry.id,
+    ]);
+    expect(c.entries[0]?.id).toBe(c.entry.id);
+    expect(selectMemory(c.entries, { query: "ＰＮＰＭ" })[0]?.id).toBe(a.entry.id);
   });
 });
 
