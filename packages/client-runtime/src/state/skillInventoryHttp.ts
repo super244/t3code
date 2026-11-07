@@ -2,10 +2,13 @@
 /* agent-watermark: model=gemini-3.8-flash; effort=high; duration=5m; seat=antigravity; date=2026-09-30 */
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import type {
-  ProviderDriverKind,
-  SkillInventory,
-  SkillInventoryInstallation,
+import {
+  SKILL_NAME_MAX_LENGTH,
+  SKILL_NAME_PATTERN,
+  type ProviderDriverKind,
+  type SkillInventory,
+  type SkillInventoryInstallation,
+  type SkillLocation,
 } from "@t3tools/contracts";
 
 import { RemoteEnvironmentAuthorization } from "../authorization/service.ts";
@@ -31,7 +34,13 @@ export function filterSkillInventory(inventory: SkillInventory, query: string): 
   return {
     ...inventory,
     installations: inventory.installations.filter((skill) =>
-      [skill.name, skill.description ?? "", skill.directoryPath, skill.harnessDisplayName].some(
+      [
+        skill.name,
+        skill.description ?? "",
+        skill.directoryPath,
+        skill.harnessDisplayName,
+        skill.projectTitle ?? "",
+      ].some(
         (value) => value.toLowerCase().includes(normalizedQuery),
       ),
     ),
@@ -66,6 +75,8 @@ export interface SkillHarnessGroup {
   readonly key: string;
   readonly harness: ProviderDriverKind;
   readonly harnessDisplayName: string;
+  /** Set for a project's skills; global groups have none. */
+  readonly projectTitle: string | null;
   readonly rootPath: string | null;
   readonly skills: ReadonlyArray<SkillInventoryInstallation>;
 }
@@ -97,9 +108,13 @@ export function quietSkillHarnesses(
     readonly displayName?: string | null | undefined;
     readonly enabled: boolean;
   }[],
-  installations: readonly Pick<SkillInventoryInstallation, "providerInstanceId">[],
+  installations: readonly Pick<SkillInventoryInstallation, "providerInstanceId" | "scope">[],
 ): readonly QuietSkillHarness[] {
-  const covered = new Set<string>(installations.map((skill) => skill.providerInstanceId));
+  const covered = new Set<string>(
+    installations
+      .filter((skill) => skill.scope !== "project")
+      .map((skill) => skill.providerInstanceId),
+  );
   return providers
     .filter((provider) => provider.enabled && !covered.has(provider.instanceId))
     .map((provider) => {
@@ -122,7 +137,7 @@ export function groupSkillsByHarness(
 ): ReadonlyArray<SkillHarnessGroup> {
   const groups = new Map<string, SkillInventoryInstallation[]>();
   for (const skill of installations) {
-    const key = `${skill.providerInstanceId}\0${skill.harnessDisplayName}`;
+    const key = `${skill.providerInstanceId}\0${skill.harnessDisplayName}\0${skill.projectId ?? ""}`;
     const existing = groups.get(key);
     if (existing) existing.push(skill);
     else groups.set(key, [skill]);
@@ -133,10 +148,43 @@ export function groupSkillsByHarness(
       key,
       harness: skills[0]!.harness,
       harnessDisplayName: skills[0]?.harnessDisplayName ?? key,
+      projectTitle: skills[0]?.projectTitle ?? null,
       rootPath: roots.size === 1 ? ([...roots][0] ?? null) : null,
       skills,
     };
   });
+}
+
+const SKILL_FRONTMATTER_PATTERN = /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/;
+
+/** The Markdown after a `SKILL.md`'s frontmatter, which is what the editor shows as the body. */
+export function skillBodyFromContent(content: string): string {
+  return content.replace(SKILL_FRONTMATTER_PATTERN, "").replace(/^\r?\n/, "");
+}
+
+export function isValidSkillName(name: string): boolean {
+  return name.length <= SKILL_NAME_MAX_LENGTH && SKILL_NAME_PATTERN.test(name);
+}
+
+/** Folds free text into a skill folder name: `Ship It!` becomes `ship-it`. */
+export function suggestSkillName(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, SKILL_NAME_MAX_LENGTH)
+    .replace(/-+$/, "");
+}
+
+/** Stable identity for a create location, unique within an inventory. */
+export function skillLocationKey(location: SkillLocation): string {
+  return `${location.scope}:${location.providerInstanceId}:${location.projectId ?? ""}`;
+}
+
+export function skillLocationLabel(location: SkillLocation): string {
+  return location.scope === "project"
+    ? `${location.projectTitle ?? "Project"} · ${location.harnessDisplayName}`
+    : `${location.harnessDisplayName} · global`;
 }
 
 export function skillContentForDisplay(content: string): string | null {

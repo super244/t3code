@@ -1,5 +1,19 @@
 /* agent-watermark: model=grok-4.7; effort=default; duration=18m; seat=cursor; date=2026-09-30 */
-import { CheckIcon, ChevronRightIcon, CopyIcon, RefreshCwIcon, SparklesIcon } from "lucide-react";
+import {
+  CheckIcon,
+  ChevronRightIcon,
+  CopyIcon,
+  PencilIcon,
+  PlusIcon,
+  RefreshCwIcon,
+  SparklesIcon,
+  Trash2Icon,
+} from "lucide-react";
+import {
+  isAtomCommandInterrupted,
+  settlePromise,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import type { SkillInventory, SkillInventoryInstallation } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
@@ -18,6 +32,9 @@ import {
 } from "@t3tools/client-runtime/state/skills";
 import { cn } from "../../lib/utils";
 import { runtime } from "../../lib/runtime";
+import { readLocalApi } from "../../localApi";
+import { skillAuthoringEnvironment } from "../../state/skillAuthoring";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { type EnvironmentPresentation, useEnvironments } from "../../state/environments";
 import { usePreparedConnection } from "../../state/session";
@@ -30,6 +47,7 @@ import { ScrollArea } from "../ui/scroll-area";
 import { toastManager } from "../ui/toast";
 import { SettingsPageContainer, SettingsSection } from "./settingsLayout";
 import { searchableSetting } from "./settingsSearch";
+import { SkillEditorDialog, type SkillEditorTarget } from "./SkillEditorDialog";
 
 type InventoryState =
   | { readonly requestKey: string; readonly status: "loading" }
@@ -94,8 +112,8 @@ export function SkillsSettings() {
       >
         <div className="space-y-2.5 px-3 pb-3 sm:px-4">
           <p className="max-w-xl text-[13px] leading-[1.45] text-muted-foreground/80">
-            Global skills discovered across supported agent harnesses on each connected computer.
-            Paths refer to the computer where the skill is installed.
+            Global and project skills discovered across supported agent harnesses on each
+            connected computer. Paths refer to the computer where the skill is installed.
           </p>
           <Input
             type="search"
@@ -134,7 +152,11 @@ function EnvironmentSkillInventory({
 }) {
   const prepared = usePreparedConnection(environment.environmentId);
   const preparedValue = Option.getOrNull(prepared);
-  const requestKey = `${preparedValue?.httpBaseUrl ?? "disconnected"}:${refreshKey}`;
+  // Bumped after a skill write so only this computer's inventory re-scans.
+  const [revision, setRevision] = useState(0);
+  const requestKey = `${preparedValue?.httpBaseUrl ?? "disconnected"}:${refreshKey}:${revision}`;
+  const [editorTarget, setEditorTarget] = useState<SkillEditorTarget | null>(null);
+  const deleteSkill = useAtomCommand(skillAuthoringEnvironment.delete, { reportFailure: false });
   const [loadedState, setLoadedState] = useState<InventoryState>({
     requestKey: "initial",
     status: "loading",
@@ -178,6 +200,45 @@ function EnvironmentSkillInventory({
     );
   }, [environment.serverConfig?.providers, query, state]);
   const isConnected = Option.isSome(prepared);
+  const locations = state.status === "loaded" ? (state.inventory.locations ?? []) : [];
+  const reload = useCallback(() => setRevision((value) => value + 1), []);
+  const removeSkill = useCallback(
+    async (skill: SkillInventoryInstallation) => {
+      const localApi = readLocalApi();
+      if (!localApi) return;
+      const confirmed = await settlePromise(() =>
+        localApi.dialogs.confirm(
+          `Delete the skill "${skill.name}"?\nThis removes ${skill.directoryPath} and everything in it.`,
+          { variant: "destructive" },
+        ),
+      );
+      if (confirmed._tag === "Failure" || !confirmed.value) return;
+      const result = await deleteSkill({
+        environmentId: environment.environmentId,
+        input: { skillFilePath: skill.skillFilePath },
+      });
+      if (result._tag === "Failure") {
+        if (isAtomCommandInterrupted(result)) return;
+        const error = squashAtomCommandFailure(result);
+        toastManager.add({
+          type: "error",
+          title: `Could not delete ${skill.name}`,
+          description: error instanceof Error ? error.message : "The skill was not removed.",
+        });
+        return;
+      }
+      toastManager.add({ type: "success", title: `Deleted ${skill.name}` });
+      reload();
+    },
+    [deleteSkill, environment.environmentId, reload],
+  );
+  const skillActions = useMemo<SkillActions>(
+    () => ({
+      edit: (skill) => setEditorTarget({ mode: "edit", skill }),
+      remove: (skill) => void removeSkill(skill),
+    }),
+    [removeSkill],
+  );
   const skillCount = displayedSkillCount(
     state.status === "loaded" ? state.inventory : null,
     isConnected,
@@ -224,7 +285,23 @@ function EnvironmentSkillInventory({
             {formatSkillCount(skillCount, isSearching ? (visibleSkillCount ?? 0) : undefined)}
           </span>
         ) : null}
+        {isConnected && locations.length > 0 ? (
+          <Button size="xs" variant="outline" onClick={() => setEditorTarget({ mode: "create" })}>
+            <PlusIcon className="size-3.5" />
+            New skill
+          </Button>
+        ) : null}
       </div>
+      {editorTarget ? (
+        <SkillEditorDialog
+          target={editorTarget}
+          environmentId={environment.environmentId}
+          environmentLabel={environment.label}
+          locations={locations}
+          onClose={() => setEditorTarget(null)}
+          onSaved={reload}
+        />
+      ) : null}
 
       <Collapsible open={open} onOpenChange={setOpen}>
         <CollapsibleContent id={panelId}>
@@ -237,13 +314,14 @@ function EnvironmentSkillInventory({
               <StatusLine tone="error">{state.message}</StatusLine>
             ) : visibleInventory?.installations.length === 0 && quietHarnesses.length === 0 ? (
               <StatusLine>
-                {query ? "No skills match this search." : "No global agent skills found."}
+                {query ? "No skills match this search." : "No agent skills found."}
               </StatusLine>
             ) : visibleInventory ? (
               <SkillHarnessGroups
                 inventory={visibleInventory}
                 isSearching={isSearching}
                 quietHarnesses={quietHarnesses}
+                actions={skillActions}
               />
             ) : null}
           </div>
@@ -253,14 +331,21 @@ function EnvironmentSkillInventory({
   );
 }
 
+interface SkillActions {
+  readonly edit: (skill: SkillInventoryInstallation) => void;
+  readonly remove: (skill: SkillInventoryInstallation) => void;
+}
+
 function SkillHarnessGroups({
   inventory,
   isSearching,
   quietHarnesses,
+  actions,
 }: {
   inventory: SkillInventory;
   isSearching: boolean;
   quietHarnesses: ReturnType<typeof quietSkillHarnesses>;
+  actions: SkillActions;
 }) {
   const [collapsedHarnesses, setCollapsedHarnesses] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -273,9 +358,11 @@ function SkillHarnessGroups({
         <SkillHarnessGroup
           key={group.key}
           harnessDisplayName={group.harnessDisplayName}
+          projectTitle={group.projectTitle}
           harness={group.harness}
           rootPath={group.rootPath}
           skills={group.skills}
+          actions={actions}
           open={isSearching || !collapsedHarnesses.has(group.key)}
           onOpenChange={(nextOpen) => {
             if (!isSearching) {
@@ -306,16 +393,20 @@ function SkillHarnessGroups({
 
 function SkillHarnessGroup({
   harnessDisplayName,
+  projectTitle,
   harness,
   rootPath,
   skills,
+  actions,
   open,
   onOpenChange,
 }: {
   harnessDisplayName: string;
+  projectTitle: string | null;
   harness: SkillInventoryInstallation["harness"];
   rootPath: string | null;
   skills: ReadonlyArray<SkillInventoryInstallation>;
+  actions: SkillActions;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
@@ -336,6 +427,9 @@ function SkillHarnessGroup({
         <span className="shrink-0 text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground/70">
           {harnessDisplayName}
         </span>
+        {projectTitle ? (
+          <span className="min-w-0 truncate text-xs text-muted-foreground">{projectTitle}</span>
+        ) : null}
         <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground/50">
           {skills.length}
         </span>
@@ -349,7 +443,7 @@ function SkillHarnessGroup({
       <Collapsible open={open} onOpenChange={onOpenChange}>
         <CollapsibleContent id={panelId}>
           {skills.map((skill) => (
-            <SkillRow key={skillKey(skill)} skill={skill} />
+            <SkillRow key={skillKey(skill)} skill={skill} actions={actions} />
           ))}
         </CollapsibleContent>
       </Collapsible>
@@ -357,7 +451,13 @@ function SkillHarnessGroup({
   );
 }
 
-function SkillRow({ skill }: { skill: SkillInventoryInstallation }) {
+function SkillRow({
+  skill,
+  actions,
+}: {
+  skill: SkillInventoryInstallation;
+  actions: SkillActions;
+}) {
   const [open, setOpen] = useState(false);
   const panelId = useId();
 
@@ -391,14 +491,20 @@ function SkillRow({ skill }: { skill: SkillInventoryInstallation }) {
 
       <Collapsible open={open} onOpenChange={setOpen}>
         <CollapsibleContent id={panelId}>
-          <SkillDetail skill={skill} />
+          <SkillDetail skill={skill} actions={actions} />
         </CollapsibleContent>
       </Collapsible>
     </div>
   );
 }
 
-function SkillDetail({ skill }: { skill: SkillInventoryInstallation }) {
+function SkillDetail({
+  skill,
+  actions,
+}: {
+  skill: SkillInventoryInstallation;
+  actions: SkillActions;
+}) {
   const content = skillContentForDisplay(skill.content);
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     target: "skill path",
@@ -412,11 +518,25 @@ function SkillDetail({ skill }: { skill: SkillInventoryInstallation }) {
 
   return (
     <div className="mx-3 mt-2 mb-5 space-y-4 rounded-lg border border-border/60 bg-muted/10 p-4 sm:ml-11 sm:mr-4 sm:p-5">
-      <div className="space-y-1">
-        <h4 className="text-sm font-semibold text-foreground">{skill.name}</h4>
-        <p className="max-w-3xl text-[13px] leading-6 text-muted-foreground/85">
-          {skill.description ?? "No description in this skill's frontmatter."}
-        </p>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0 space-y-1">
+          <h4 className="text-sm font-semibold text-foreground">{skill.name}</h4>
+          <p className="max-w-3xl text-[13px] leading-6 text-muted-foreground/85">
+            {skill.description ?? "No description in this skill's frontmatter."}
+          </p>
+        </div>
+        {skill.editable ? (
+          <div className="flex shrink-0 gap-2">
+            <Button size="xs" variant="outline" onClick={() => actions.edit(skill)}>
+              <PencilIcon className="size-3.5" />
+              Edit
+            </Button>
+            <Button size="xs" variant="destructive-outline" onClick={() => actions.remove(skill)}>
+              <Trash2Icon className="size-3.5" />
+              Delete
+            </Button>
+          </div>
+        ) : null}
       </div>
 
       <div className="space-y-1.5">

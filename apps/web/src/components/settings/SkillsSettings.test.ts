@@ -1,6 +1,11 @@
 /* agent-watermark: model=grok-4.7; effort=default; duration=18m; seat=cursor; date=2026-09-30 */
 import { describe, expect, it } from "vite-plus/test";
-import { ProviderDriverKind, ProviderInstanceId, type SkillInventory } from "@t3tools/contracts";
+import {
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type SkillInventory,
+} from "@t3tools/contracts";
 
 import {
   displayedSkillCount,
@@ -8,9 +13,12 @@ import {
   formatSkillCount,
   formatSkillPath,
   groupSkillsByHarness,
+  isValidSkillName,
   quietSkillHarnesses,
   setKeyCollapsed,
+  skillBodyFromContent,
   skillContentForDisplay,
+  suggestSkillName,
 } from "@t3tools/client-runtime/state/skills";
 
 const inventory: SkillInventory = {
@@ -137,5 +145,61 @@ describe("skill explorer helpers", () => {
   it("normalizes empty skill content for the detail view", () => {
     expect(skillContentForDisplay(" \n ")).toBeNull();
     expect(skillContentForDisplay("\n# Review\n")).toBe("# Review");
+  });
+});
+
+describe("skill authoring helpers", () => {
+  const projectSkill = {
+    providerInstanceId: ProviderInstanceId.make("claude"),
+    harness: ProviderDriverKind.make("claudeAgent"),
+    harnessDisplayName: "Claude",
+    name: "lint",
+    directoryPath: "/work/demo/.claude/skills/lint",
+    skillFilePath: "/work/demo/.claude/skills/lint/SKILL.md",
+    content: "---\nname: lint\n---\n",
+    scope: "project" as const,
+    projectId: ProjectId.make("demo"),
+    projectTitle: "Demo",
+  };
+
+  it("keeps project skills in their own group", () => {
+    const groups = groupSkillsByHarness([...inventory.installations, projectSkill]);
+    expect(groups.map((group) => [group.harnessDisplayName, group.projectTitle])).toEqual([
+      ["Codex", null],
+      ["Claude", null],
+      ["Claude", "Demo"],
+    ]);
+  });
+
+  it("still calls a harness quiet when it only has project skills", () => {
+    expect(
+      quietSkillHarnesses(
+        [
+          {
+            instanceId: "claude",
+            driver: ProviderDriverKind.make("claudeAgent"),
+            displayName: "Claude",
+            enabled: true,
+          },
+        ],
+        [projectSkill],
+      ).map((harness) => harness.key),
+    ).toEqual(["claude"]);
+  });
+
+  it("splits the editable body from the frontmatter", () => {
+    expect(skillBodyFromContent("---\nname: a\ndescription: b\n---\n\n# Steps\n")).toBe(
+      "# Steps\n",
+    );
+    expect(skillBodyFromContent("# No frontmatter")).toBe("# No frontmatter");
+  });
+
+  it("validates and suggests folder-safe skill names", () => {
+    expect(isValidSkillName("review-pr")).toBe(true);
+    expect(isValidSkillName("Review")).toBe(false);
+    expect(isValidSkillName("a--b")).toBe(false);
+    expect(isValidSkillName("../up")).toBe(false);
+    expect(suggestSkillName("  Ship It! (v2) ")).toBe("ship-it-v2");
+    expect(isValidSkillName(suggestSkillName("x".repeat(80)))).toBe(true);
   });
 });

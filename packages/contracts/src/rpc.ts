@@ -97,6 +97,13 @@ import {
   RaceAutopilot,
   RaceAutopilotPlan,
 } from "./raceHistory.ts";
+import {
+  SkillAuthoringError,
+  SkillCreateInput,
+  SkillDeleteInput,
+  SkillUpdateInput,
+  SkillWriteResult,
+} from "./skillInventory.ts";
 import { KeybindingsConfigError } from "./keybindings.ts";
 import {
   ClientOrchestrationCommand,
@@ -318,6 +325,11 @@ export const WS_METHODS = {
   raceResolveBase: "race.resolveBase",
   raceSetAutopilot: "race.setAutopilot",
   raceAdvanceAutopilot: "race.advanceAutopilot",
+
+  // Skill authoring methods
+  skillsCreate: "skills.create",
+  skillsUpdate: "skills.update",
+  skillsDelete: "skills.delete",
 
   // Terminal methods
   terminalOpen: "terminal.open",
@@ -1036,6 +1048,24 @@ const WsRaceAdvanceAutopilotRpc = Rpc.make(WS_METHODS.raceAdvanceAutopilot, {
   error: Schema.Union([RaceHistoryError, EnvironmentAuthorizationError]),
 });
 
+const WsSkillsCreateRpc = Rpc.make(WS_METHODS.skillsCreate, {
+  payload: SkillCreateInput,
+  success: SkillWriteResult,
+  error: Schema.Union([SkillAuthoringError, EnvironmentAuthorizationError]),
+});
+
+const WsSkillsUpdateRpc = Rpc.make(WS_METHODS.skillsUpdate, {
+  payload: SkillUpdateInput,
+  success: SkillWriteResult,
+  error: Schema.Union([SkillAuthoringError, EnvironmentAuthorizationError]),
+});
+
+const WsSkillsDeleteRpc = Rpc.make(WS_METHODS.skillsDelete, {
+  payload: SkillDeleteInput,
+  success: SkillWriteResult,
+  error: Schema.Union([SkillAuthoringError, EnvironmentAuthorizationError]),
+});
+
 const WsTerminalOpenRpc = Rpc.make(WS_METHODS.terminalOpen, {
   payload: TerminalOpenInput,
   success: TerminalSessionSnapshot,
@@ -1363,6 +1393,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsRaceResolveBaseRpc,
   WsRaceSetAutopilotRpc,
   WsRaceAdvanceAutopilotRpc,
+  WsSkillsCreateRpc,
+  WsSkillsUpdateRpc,
+  WsSkillsDeleteRpc,
   WsTerminalOpenRpc,
   WsTerminalAttachRpc,
   WsTerminalWriteRpc,
