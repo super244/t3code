@@ -1,3 +1,4 @@
+/* agent-watermark: model=claude-opus-5-5; effort=low; duration=25m; seat=claude-code; date=2026-11-09 */
 import "vite-plus/test/config";
 import { defineConfig, mergeConfig } from "vite-plus";
 
@@ -19,6 +20,20 @@ import {
 } from "../../scripts/lib/cli-external-packages.ts";
 
 export { shouldBundleCliDependency };
+
+const CONCURRENT_TEST_FILES = [
+  "src/git/GitManager.test.ts",
+  "src/provider/Layers/GrokAdapter.test.ts",
+  "src/provider/acp/AcpJsonRpcConnection.test.ts",
+];
+// A project's `exclude` replaces the inherited one, so restate the root's.
+const SHARED_EXCLUDES = [
+  "**/.repos/**",
+  "**/node_modules/**",
+  "**/dist/**",
+  "**/dist-electron/**",
+  "**/.{idea,git,cache,output,temp}/**",
+];
 
 const repoEnv = loadRepoEnv();
 const cliBuildChannel = packageJson.version.includes("-nightly.") ? "nightly" : "latest";
@@ -84,6 +99,27 @@ export default mergeConfig(
       // Under package-wide runs they can exceed the default budget on loaded CI hosts.
       hookTimeout: 120_000,
       testTimeout: 120_000,
+      // These three files' tests are independent (each builds its own temp repo
+      // or runtime) and mostly wait on child processes, so they run concurrently
+      // inside the file: GitManager 150 s -> 17 s, the package ~299 s -> ~197 s
+      // under the same load. Files that share state stay sequential: server.test
+      // (bootstrap sessions race: 401), GitVcsDriverCore, CheckpointReactor and
+      // CursorAdapter all fail when their tests overlap.
+      projects: [
+        {
+          extends: true,
+          test: { name: "server", exclude: [...CONCURRENT_TEST_FILES, ...SHARED_EXCLUDES] },
+        },
+        {
+          extends: true,
+          test: {
+            name: "server-concurrent",
+            include: [...CONCURRENT_TEST_FILES],
+            sequence: { concurrent: true },
+            maxConcurrency: 8,
+          },
+        },
+      ],
     },
   }),
 );
