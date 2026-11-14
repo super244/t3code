@@ -1,3 +1,4 @@
+<!-- agent-watermark: model=gpt-6.1-sol; effort=high; duration=29m; seat=codex; date=2026-11-13 -->
 <!-- agent-watermark: model=gpt-6.1-sol; effort=high; duration=23m; seat=codex; date=2026-10-26 -->
 <!-- agent-watermark: model=opus-5.5; effort=high; duration=95m; seat=claude-code; date=2026-10-22 -->
 <!-- agent-watermark: model=gpt-6.1-sol; effort=high; duration=45m; seat=codex; date=2026-10-21 -->
@@ -23,6 +24,12 @@
 <!-- agent-watermark: model=gemini-3.8-flash; effort=high; duration=45m; seat=antigravity; date=2026-10-02 -->
 
 # CONTEXT — t3code
+
+## Audit snapshot — 2026-11-13
+
+Registry lifecycle: **WIP** (the registry remains authoritative). Configured gate `pnpm typecheck && pnpm lint && VITEST_MAX_WORKERS=6 pnpm test`: **pass** on the working copy. See [portfolio coverage](../../../docs/audits/2026-11-13/COVERAGE.md) and [weekly delivery/productivity findings](../../../docs/audits/2026-11-13/REPORT.md). A passing source gate does not establish installed activation, real-provider/device behavior, customer delivery or measured personal time savings. Historical feature and verification entries below retain their original dates and scope. This snapshot refreshes inventory/verification context; it does not claim a line-by-line review of every historical statement.
+
+Security repair: 13 source/metadata/patch files landed after isolated validation on Node 24.22.1/pnpm 11.10.0. All 15 typecheck tasks, lint and 14 test tasks passed (15,513 tests, 53 skipped); marketing/web/server builds and Expo configuration loading passed. Four legacy dependency families have explicit backports; raw audit remains 0 critical / 4 high / 2 moderate / 1 low with mechanism-specific evidence in the audit report. All 660 lint warning records match the pre-remediation baseline. Final redundant server Croner ownership cleanup passed scoped dependency analysis, three owner tests and a fresh bundle. Canonical installed modules, live userdata and apps were unchanged. Maintenance details: [dependency security](docs/dependency-security.md).
 
 > Agents: read this before touching code in this project.
 > **Status:** external clone — contributing fork | **Last updated:** 2026-10-12

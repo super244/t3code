@@ -1,3 +1,4 @@
+<!-- agent-watermark: model=gpt-6.1-sol; effort=medium; duration=22m; seat=codex; date=2026-11-14 -->
 <!-- agent-watermark: model=gpt-6.1-sol; effort=high; duration=8m; seat=codex; date=2026-10-17 -->
 <!-- agent-watermark: model=gpt-6.1-sol; effort=high; duration=60m; seat=codex; date=2026-10-15 -->
 <!-- agent-watermark: model=gpt-6.1-sol; effort=high; duration=26m; seat=codex; date=2026-10-01 -->
@@ -44,8 +45,10 @@ Search the model breakdown by model name or harness on web, desktop, and mobile.
 
 Open **Export** in the Usage view to export the current period and selected environments and harness:
 
-- **Export as JSON**: Full structured export of the current window, including total metrics, cache performance, per-provider shares, pricing coverage, model usage, and chronological timeline buckets with provider totals.
-- **Export as CSV**: Spreadsheet-ready summary, provider and model breakdowns, and timeline with token counts and estimated USD costs.
+- **Export as JSON**: Full structured export of the current window, including total metrics, cache performance, per-provider shares, pricing coverage, model usage, recorded project attribution with per-project model totals, and chronological timeline buckets with provider totals.
+- **Export as CSV**: Spreadsheet-ready summary, provider, model, and project breakdowns, and timeline with token counts and estimated USD costs.
+
+Unknown project paths stay unknown, and partial project attribution stays labelled. Reports keep the whole selected window; the model table’s search and pricing filters do not narrow the export. CSV prefixes formula-like text with an apostrophe; use JSON to retain the original strings exactly. Spreadsheet apps can alter CSV quoting when saving and reopening a file, so this is not a guarantee across spreadsheet round trips. See [OWASP’s CSV guidance](https://community.owasp.org/attacks/CSV_Injection).
 
 On mobile, Export opens the device share sheet so you can save the report to Files or send it to another app.
 

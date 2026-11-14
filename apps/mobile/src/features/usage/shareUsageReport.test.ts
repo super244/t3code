@@ -1,3 +1,4 @@
+/* agent-watermark: model=gpt-6.1-sol; effort=medium; duration=22m; seat=codex; date=2026-11-14 */
 /* agent-watermark: model=gpt-6.1-sol; effort=high; duration=4m; seat=codex; date=2026-10-01 */
 import { UsageDay, USAGE_CONTRACT_VERSION } from "@t3tools/contracts";
 import { mergeUsage } from "@t3tools/shared/usageMerge";
@@ -54,6 +55,22 @@ const report = {
     untilDay: UsageDay.make("2026-10-01"),
     timeZone: "America/Vancouver",
   },
+  projectUsage: {
+    partial: true,
+    projects: [
+      {
+        key: "~Not recorded",
+        name: "Not recorded",
+        projectPath: null,
+        costUsd: 1,
+        totalTokens: 10,
+        sessions: 1,
+        providers: ["codex" as const],
+        costShare: 1,
+        models: [{ model: "model-a", costUsd: 1, totalTokens: 10 }],
+      },
+    ],
+  },
   windowLabel: "Oct 1",
   metric: "cost" as const,
   selectedProvider: "codex" as const,
@@ -82,12 +99,17 @@ describe("native usage report sharing", () => {
         });
         expect(sourceIdentifier).toBe("export-control");
         const content = mocks.files.get(uri)!;
-        if (format === "json")
+        if (format === "json") {
+          expect(JSON.parse(content).projectAttribution).toEqual(report.projectUsage);
           expect(JSON.parse(content).periods[0].byProvider.codex).toEqual({
             totalTokens: 10,
             costUsd: 1,
           });
-        else expect(content).toContain('"2026-10-01",10,1,10,1');
+        } else {
+          expect(content).toContain('"2026-10-01",10,1,10,1');
+          expect(content).toContain('"Not recorded","","No","codex",10,1,1,1');
+          expect(content).toContain('"Not recorded","","model-a",10,1');
+        }
         expect(mocks.deleted).not.toHaveBeenCalled();
       });
       await shareUsageReport({ report, format, signal, sourceIdentifier: "export-control" });

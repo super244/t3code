@@ -1,11 +1,15 @@
+/* agent-watermark: model=gpt-6.1-sol; effort=medium; duration=22m; seat=codex; date=2026-11-14 */
 /* agent-watermark: model=gpt-6.1-sol; effort=high; duration=60m; seat=codex; date=2026-10-15 */
 /* agent-watermark: model=gpt-6.1-sol; effort=high; duration=10m; seat=codex; date=2026-10-01 */
 import type { UsageProviderKind, UsageSummaryInput } from "@t3tools/contracts";
 import type { MergedUsage } from "./usageMerge.ts";
+import type { ProjectUsageSummary } from "./usageProjects.ts";
 
 export interface UsageReportInput {
   readonly merged: MergedUsage;
   readonly coverageIncomplete?: boolean;
+  /** Already merged with the same environment/provider selection as the usage view. */
+  readonly projectUsage?: ProjectUsageSummary;
   readonly window: UsageSummaryInput;
   readonly windowLabel: string;
   readonly metric: "cost" | "tokens";
@@ -60,6 +64,7 @@ export function makeUsageReport(input: UsageReportInput) {
         tokenShare: entry?.tokenShare ?? 0,
       };
     }),
+    projectAttribution: input.projectUsage ?? null,
     models: merged.models,
     periods: periods.map((period) => ({
       ...period,
@@ -74,7 +79,17 @@ export function makeUsageReport(input: UsageReportInput) {
 
 /** RFC 4180 quoting keeps commas, quotes and newlines inside a single cell. */
 function csvCell(value: string | number): string {
-  return typeof value === "number" ? String(value) : `"${value.replaceAll('"', '""')}"`;
+  if (typeof value === "number") return String(value);
+  // Quoting alone does not stop spreadsheet formulas in model names or project paths.
+  let formulaLike = false;
+  for (const character of value) {
+    const code = character.charCodeAt(0);
+    if (character.trim() === "" || code <= 0x1f || (code >= 0x7f && code <= 0x9f)) continue;
+    formulaLike = "=+-@＝＋－＠".includes(character);
+    break;
+  }
+  const text = formulaLike ? `'${value}` : value;
+  return `"${text.replaceAll('"', '""')}"`;
 }
 
 export function usageReportCsv(report: ReturnType<typeof makeUsageReport>): string {
@@ -83,6 +98,10 @@ export function usageReportCsv(report: ReturnType<typeof makeUsageReport>): stri
     ["Window", report.window],
     ["Time zone", report.query.timeZone],
     ["Exported At", report.exportedAt],
+    [
+      "CSV text",
+      "Formula-like text is prefixed with an apostrophe; JSON preserves original strings.",
+    ],
     ["Provider filter", report.filters.provider ?? "All harnesses"],
     ["Environment filter", report.filters.environmentIds?.join(", ") ?? "All environments"],
     [],
@@ -128,6 +147,48 @@ export function usageReportCsv(report: ReturnType<typeof makeUsageReport>): stri
       model.records,
       model.unpricedRecords ?? 0,
     ]),
+    [],
+    ["Project Breakdown"],
+    [
+      "Project attribution",
+      report.projectAttribution === null
+        ? "Not included"
+        : report.projectAttribution.partial
+          ? "Partial; some sources do not provide complete project records"
+          : "Recorded source attribution only",
+    ],
+    [
+      "Project",
+      "Project Path",
+      "Path Recorded",
+      "Harnesses",
+      "Total Tokens",
+      "Known Cost USD",
+      "Sessions",
+      "Share of Attributed Cost",
+    ],
+    ...(report.projectAttribution?.projects ?? []).map((project) => [
+      project.name,
+      project.projectPath ?? "",
+      project.projectPath === null ? "No" : "Yes",
+      project.providers.join(", "),
+      project.totalTokens,
+      project.costUsd,
+      project.sessions,
+      project.costShare,
+    ]),
+    [],
+    ["Project Model Breakdown"],
+    ["Project", "Project Path", "Model", "Total Tokens", "Known Cost USD"],
+    ...(report.projectAttribution?.projects ?? []).flatMap((project) =>
+      project.models.map((model) => [
+        project.name,
+        project.projectPath ?? "",
+        model.model,
+        model.totalTokens,
+        model.costUsd,
+      ]),
+    ),
     [],
     ["Timeline Breakdown"],
     [

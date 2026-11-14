@@ -1,9 +1,10 @@
+// agent-watermark: model=gpt-6.1-sol; effort=high; duration=36m; seat=codex; date=2026-11-13
 import * as SchemaAST from "effect/SchemaAST";
 import { isMany, none, type Many } from "stream-chain/defs.js";
 import { Assembler } from "stream-json/core/assembler.js";
 import { filter } from "stream-json/core/filters/filter.js";
 import * as StreamJson from "stream-json/core/parser.js";
-import type { ParserOptions, Token } from "stream-json/core/parser.js";
+import type { Token } from "stream-json/core/parser.js";
 
 type JsonPath = ReadonlyArray<string | number | null>;
 
@@ -56,15 +57,12 @@ export function createTranscriptJsonReader(
   reserve: (bytes: number) => void,
   selectPath: (path: JsonPath) => boolean,
 ) {
-  // The synchronous tokenizer is exported at runtime in 3.6.0, but omitted
-  // from its bundled types. Unlike parser(), it does not wrap tokens in an
-  // async generator; the file reader already supplies backpressure and UTF-8.
-  const { jsonParser } = StreamJson as typeof StreamJson & {
-    jsonParser: (
-      options: ParserOptions,
-    ) => (input: string | typeof none) => Many<Token> | typeof none;
-  };
-  const tokenize = jsonParser({ packValues: false });
+  // The upstream Flushable type omits its documented `none` flush input.
+  // Keep that adaptation on the tokenizer function rather than intersecting
+  // module declarations, where the newly exported signature wins overload resolution.
+  const tokenize = StreamJson.jsonParser({ packValues: false }) as (
+    input: string | typeof none,
+  ) => Many<Token> | typeof none;
   const select = filter({ filter: selectPath, streamKeys: false }) as (
     input: Token | typeof none,
   ) => Token | Many<Token> | typeof none;

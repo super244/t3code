@@ -1,0 +1,144 @@
+diff --git a/v3/types.cjs b/v3/types.cjs
+--- a/v3/types.cjs
++++ b/v3/types.cjs
+@@ -1819,6 +1819,11 @@
+                 status.dirty();
+             }
+         }
++        // agent-watermark: model=gpt-6.1-sol; effort=high; duration=15m; seat=codex; date=2026-11-13
++        // Reject oversized collections before element parsing (GHSA-mrhx-c7xc-m3w5).
++        if ((def.exactLength !== null && ctx.data.length > def.exactLength.value) || (def.maxLength !== null && ctx.data.length > def.maxLength.value)) {
++            return parseUtil_js_1.INVALID;
++        }
+         if (ctx.common.async) {
+             return Promise.all([...ctx.data].map((item, i) => {
+                 return def.type._parseAsync(new ParseInputLazyPath(ctx, item, ctx.path, i));
+@@ -2845,6 +2850,11 @@
+                 });
+                 status.dirty();
+             }
++        }
++        // agent-watermark: model=gpt-6.1-sol; effort=high; duration=15m; seat=codex; date=2026-11-13
++        // Reject oversized collections before element parsing (GHSA-mrhx-c7xc-m3w5).
++        if (def.maxSize !== null && ctx.data.size > def.maxSize.value) {
++            return parseUtil_js_1.INVALID;
+         }
+         const valueType = this._def.valueType;
+         function finalizeSet(elements) {
+diff --git a/v3/types.js b/v3/types.js
+--- a/v3/types.js
++++ b/v3/types.js
+@@ -1798,6 +1798,11 @@
+                 status.dirty();
+             }
+         }
++        // agent-watermark: model=gpt-6.1-sol; effort=high; duration=15m; seat=codex; date=2026-11-13
++        // Reject oversized collections before element parsing (GHSA-mrhx-c7xc-m3w5).
++        if ((def.exactLength !== null && ctx.data.length > def.exactLength.value) || (def.maxLength !== null && ctx.data.length > def.maxLength.value)) {
++            return INVALID;
++        }
+         if (ctx.common.async) {
+             return Promise.all([...ctx.data].map((item, i) => {
+                 return def.type._parseAsync(new ParseInputLazyPath(ctx, item, ctx.path, i));
+@@ -2816,6 +2821,11 @@
+                 });
+                 status.dirty();
+             }
++        }
++        // agent-watermark: model=gpt-6.1-sol; effort=high; duration=15m; seat=codex; date=2026-11-13
++        // Reject oversized collections before element parsing (GHSA-mrhx-c7xc-m3w5).
++        if (def.maxSize !== null && ctx.data.size > def.maxSize.value) {
++            return INVALID;
+         }
+         const valueType = this._def.valueType;
+         function finalizeSet(elements) {
+diff --git a/v4/core/schemas.cjs b/v4/core/schemas.cjs
+--- a/v4/core/schemas.cjs
++++ b/v4/core/schemas.cjs
+@@ -663,6 +663,13 @@
+             });
+             return payload;
+         }
++        // agent-watermark: model=gpt-6.1-sol; effort=high; duration=15m; seat=codex; date=2026-11-13
++        // Reject oversized collections before walking elements, including the embedded v4 API.
++        const maximum = inst._zod.bag.maximum;
++        if (maximum !== undefined && input.length > maximum) {
++            payload.issues.push({ origin: "array", code: "too_big", maximum, inclusive: true, input, inst, continue: false });
++            return payload;
++        }
+         payload.value = Array(input.length);
+         const proms = [];
+         for (let i = 0; i < input.length; i++) {
+@@ -1287,6 +1294,13 @@
+             return payload;
+         }
+         const proms = [];
++        // agent-watermark: model=gpt-6.1-sol; effort=high; duration=15m; seat=codex; date=2026-11-13
++        // Reject oversized collections before walking elements, including the embedded v4 API.
++        const maximum = inst._zod.bag.maximum;
++        if (maximum !== undefined && input.size > maximum) {
++            payload.issues.push({ origin: "map", code: "too_big", maximum, inclusive: true, input, inst, continue: false });
++            return payload;
++        }
+         payload.value = new Map();
+         for (const [key, value] of input) {
+             const keyResult = def.keyType._zod.run({ value: key, issues: [] }, ctx);
+@@ -1351,6 +1365,13 @@
+             return payload;
+         }
+         const proms = [];
++        // agent-watermark: model=gpt-6.1-sol; effort=high; duration=15m; seat=codex; date=2026-11-13
++        // Reject oversized collections before walking elements, including the embedded v4 API.
++        const maximum = inst._zod.bag.maximum;
++        if (maximum !== undefined && input.size > maximum) {
++            payload.issues.push({ origin: "set", code: "too_big", maximum, inclusive: true, input, inst, continue: false });
++            return payload;
++        }
+         payload.value = new Set();
+         for (const item of input) {
+             const result = def.valueType._zod.run({ value: item, issues: [] }, ctx);
+diff --git a/v4/core/schemas.js b/v4/core/schemas.js
+--- a/v4/core/schemas.js
++++ b/v4/core/schemas.js
+@@ -630,6 +630,13 @@
+                 input,
+                 inst,
+             });
++            return payload;
++        }
++        // agent-watermark: model=gpt-6.1-sol; effort=high; duration=15m; seat=codex; date=2026-11-13
++        // Reject oversized collections before walking elements, including the embedded v4 API.
++        const maximum = inst._zod.bag.maximum;
++        if (maximum !== undefined && input.length > maximum) {
++            payload.issues.push({ origin: "array", code: "too_big", maximum, inclusive: true, input, inst, continue: false });
+             return payload;
+         }
+         payload.value = Array(input.length);
+@@ -1256,6 +1263,13 @@
+             return payload;
+         }
+         const proms = [];
++        // agent-watermark: model=gpt-6.1-sol; effort=high; duration=15m; seat=codex; date=2026-11-13
++        // Reject oversized collections before walking elements, including the embedded v4 API.
++        const maximum = inst._zod.bag.maximum;
++        if (maximum !== undefined && input.size > maximum) {
++            payload.issues.push({ origin: "map", code: "too_big", maximum, inclusive: true, input, inst, continue: false });
++            return payload;
++        }
+         payload.value = new Map();
+         for (const [key, value] of input) {
+             const keyResult = def.keyType._zod.run({ value: key, issues: [] }, ctx);
+@@ -1320,6 +1334,13 @@
+             return payload;
+         }
+         const proms = [];
++        // agent-watermark: model=gpt-6.1-sol; effort=high; duration=15m; seat=codex; date=2026-11-13
++        // Reject oversized collections before walking elements, including the embedded v4 API.
++        const maximum = inst._zod.bag.maximum;
++        if (maximum !== undefined && input.size > maximum) {
++            payload.issues.push({ origin: "set", code: "too_big", maximum, inclusive: true, input, inst, continue: false });
++            return payload;
++        }
+         payload.value = new Set();
+         for (const item of input) {
+             const result = def.valueType._zod.run({ value: item, issues: [] }, ctx);

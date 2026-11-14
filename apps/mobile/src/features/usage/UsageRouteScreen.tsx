@@ -1,3 +1,4 @@
+/* agent-watermark: model=gpt-6.1-sol; effort=medium; duration=22m; seat=codex; date=2026-11-14 */
 /* agent-watermark: model=gpt-6.1-sol; effort=high; duration=8m; seat=codex; date=2026-10-17 */
 /* agent-watermark: model=gpt-6.1-sol; effort=high; duration=60m; seat=codex; date=2026-10-15 */
 /* agent-watermark: model=gpt-6.1-sol; effort=high; duration=5m; seat=codex; date=2026-10-02 */
@@ -44,6 +45,7 @@ import { environmentPresentations } from "../../state/presentation";
 import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { shareUsageReport } from "./shareUsageReport";
+import { mergeUsageProjects } from "@t3tools/shared/usageProjects";
 import { UsageDailyChart } from "./UsageDailyChart";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
 import { useRefreshLimits } from "./UsageLimitsSection";
@@ -172,6 +174,14 @@ export function UsageRouteScreen() {
       sourceIdentifier: exportSourceIdentifier,
       report: {
         coverageIncomplete: comparisonCoverage !== "complete",
+        projectUsage: mergeUsageProjects(
+          selectedEnvironments.flatMap((environment) =>
+            environment.summary === null
+              ? []
+              : [{ environmentId: environment.environmentId, summary: environment.summary }],
+          ),
+          { provider: selectedProvider },
+        ),
         merged,
         window,
         windowLabel,

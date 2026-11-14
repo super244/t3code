@@ -1,3 +1,4 @@
+/* agent-watermark: model=gpt-6.1-sol; effort=medium; duration=22m; seat=codex; date=2026-11-14 */
 /* agent-watermark: model=gpt-6.1-sol; effort=high; duration=8m; seat=codex; date=2026-10-17 */
 /* agent-watermark: model=gpt-6.1-sol; effort=high; duration=60m; seat=codex; date=2026-10-15 */
 /* agent-watermark: model=haiku-5.5; effort=high; duration=30m; seat=claude-code; date=2026-10-12 */
@@ -359,6 +360,7 @@ export function UsagePage() {
     const exportedAt = new Date().toISOString();
     const report = makeUsageReport({
       coverageIncomplete: comparisonCoverage !== "complete",
+      projectUsage,
       merged,
       window,
       windowLabel,
