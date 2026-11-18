@@ -271,7 +271,13 @@ const make = Effect.gen(function* () {
   // Debounced for the same reason settings watching is: a theme script emits
   // several events per save and `fs.watch` can fire before the content is
   // flushed. Every event triggers a full re-read, so no event needs filtering.
-  const watchEvents = fs.watch(environmentThemesDir).pipe(Stream.debounce(Duration.millis(100)));
+  // A slow re-read rides beside the watch: FSEvents can stop delivering for a whole Mac (seen
+  // 2026-11-18, folder watches silent while file stats worked). `refresh` dedupes, so a tick that
+  // finds no change retints nothing.
+  const watchEvents = Stream.merge(
+    fs.watch(environmentThemesDir),
+    Stream.tick(Duration.millis(750)),
+  ).pipe(Stream.debounce(Duration.millis(100)));
 
   // Seeds the dedupe so a watch event that reports no actual change (a touch,
   // a rewrite with identical contents) does not retint every client.
