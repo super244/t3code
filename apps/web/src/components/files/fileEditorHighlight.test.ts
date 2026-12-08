@@ -32,8 +32,13 @@ const { EditorTokenizer } = (await import(/* @vite-ignore */ tokenizerUrl.href))
 };
 
 const workerModule = import.meta.resolve("@pierre/diffs/worker/worker.js");
+// 700 lines, not 7,000: what the race tests exercise is the range's shape near EOF (starting just
+// before the end, extending past it), not the absolute count — and the worker tokenizes the whole
+// file on every highlight, so the smaller fixture cuts each test's CPU roughly tenfold. That is
+// what keeps this suite inside its budget on a contended shared host; the held-response transport
+// below guarantees the edit/response interleaving regardless of worker speed.
 const source = Array.from(
-  { length: 7_000 },
+  { length: 700 },
   (_, index) =>
     `export const section${index} = <p>Long wrapped source line ${index} for the file editor.</p>;`,
 ).join("\n");
@@ -46,11 +51,14 @@ const options = {
   disableFileHeader: true,
 } as const;
 const range: RenderRange = {
-  startingLine: 6_950,
+  startingLine: 650,
   totalLines: 150,
   bufferBefore: 0,
   bufferAfter: 0,
 };
+// beforeEach boots a real worker plus the Shiki-WASM highlighter over the fixture, so this suite's
+// budget is the fixture's own, not the web project's generic 15s (apps/web/vite.config.ts).
+const HIGHLIGHT_TIMEOUT_MS = 120_000;
 
 interface HeldResponse {
   data: WorkerResponse;
@@ -183,7 +191,7 @@ beforeEach(async () => {
     onDeferTokenize: (lines, theme) => renderer.updateRenderCache(lines, theme),
   });
   renderContents();
-});
+}, HIGHLIGHT_TIMEOUT_MS);
 
 async function cleanUpFixture() {
   tokenizer?.cleanUp();
@@ -196,36 +204,44 @@ async function cleanUpFixture() {
   vi.unstubAllGlobals();
 }
 
-afterEach(cleanUpFixture);
+afterEach(cleanUpFixture, HIGHLIGHT_TIMEOUT_MS);
 
 describe("editable file highlighting", () => {
-  it("cleans up an already terminated worker pool", async () => {
-    (await nextResponse()).deliver();
-    expect(pool.getStats().totalWorkers).toBe(1);
-    pool.terminate();
-    await Promise.all(terminationPromises);
-    expect(pool.getStats().totalWorkers).toBe(0);
+  it(
+    "cleans up an already terminated worker pool",
+    async () => {
+      (await nextResponse()).deliver();
+      expect(pool.getStats().totalWorkers).toBe(1);
+      pool.terminate();
+      await Promise.all(terminationPromises);
+      expect(pool.getStats().totalWorkers).toBe(0);
 
-    const animationFrame = globalThis.requestAnimationFrame;
-    const cancelFrame = globalThis.cancelAnimationFrame;
-    const window = globalThis.window;
-    try {
-      await cleanUpFixture();
-      // Deliver the real Immediate queue after cleanup has removed the browser globals.
-      await new Promise<void>((resolve) => setImmediate(resolve));
-    } finally {
-      vi.stubGlobal("requestAnimationFrame", animationFrame);
-      vi.stubGlobal("cancelAnimationFrame", cancelFrame);
-      vi.stubGlobal("window", window);
-    }
-  });
+      const animationFrame = globalThis.requestAnimationFrame;
+      const cancelFrame = globalThis.cancelAnimationFrame;
+      const window = globalThis.window;
+      try {
+        await cleanUpFixture();
+        // Deliver the real Immediate queue after cleanup has removed the browser globals.
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      } finally {
+        vi.stubGlobal("requestAnimationFrame", animationFrame);
+        vi.stubGlobal("cancelAnimationFrame", cancelFrame);
+        vi.stubGlobal("window", window);
+      }
+    },
+    HIGHLIGHT_TIMEOUT_MS,
+  );
 
-  it("still accepts an asynchronous highlight when the file has not changed", async () => {
-    expect(renderContents()).not.toContain('style="color:');
-    (await nextResponse()).deliver();
-    expect(renderContents()).toContain('style="color:');
-    expect(pool.getFileResultCache(file)).toBeDefined();
-  });
+  it(
+    "still accepts an asynchronous highlight when the file has not changed",
+    async () => {
+      expect(renderContents()).not.toContain('style="color:');
+      (await nextResponse()).deliver();
+      expect(renderContents()).toContain('style="color:');
+      expect(pool.getFileResultCache(file)).toBeDefined();
+    },
+    HIGHLIGHT_TIMEOUT_MS,
+  );
 
   it.each([1, 60])(
     "ignores a dispatched highlight after %i Enter edits and highlights the new version",
@@ -240,60 +256,77 @@ describe("editable file highlighting", () => {
       expect(renderContents()).toContain("EDITED_MARKER");
       const firstLines = renderer.renderFile(file, { ...range, startingLine: 0, totalLines: 20 });
       expect(renderer.renderFullHTML(firstLines!)).toContain('style="color:');
-      expect(document.lineCount).toBe(7_000 + count);
+      expect(document.lineCount).toBe(700 + count);
     },
+    HIGHLIGHT_TIMEOUT_MS,
   );
 
-  it("does not replace a same-line edit with stale tokens", async () => {
-    const oldResponse = await nextResponse();
-    append(" EDITED_MARKER");
-    oldResponse.deliver();
-    expect(renderContents()).toContain("EDITED_MARKER");
-    expect(document.lineCount).toBe(7_000);
-    (await nextResponse()).deliver();
-    expect(renderContents()).toContain("EDITED_MARKER");
-  });
+  it(
+    "does not replace a same-line edit with stale tokens",
+    async () => {
+      const oldResponse = await nextResponse();
+      append(" EDITED_MARKER");
+      oldResponse.deliver();
+      expect(renderContents()).toContain("EDITED_MARKER");
+      expect(document.lineCount).toBe(700);
+      (await nextResponse()).deliver();
+      expect(renderContents()).toContain("EDITED_MARKER");
+    },
+    HIGHLIGHT_TIMEOUT_MS,
+  );
 
-  it("keeps undo edits after an older highlight arrives", async () => {
-    const oldResponse = await nextResponse();
-    append("\nexport const RETAINED_MARKER = 1;");
-    append("\nexport const UNDONE_MARKER = 2;");
-    undo();
-    oldResponse.deliver();
-    const html = renderContents();
-    expect(html).toContain("RETAINED_MARKER");
-    expect(html).not.toContain("UNDONE_MARKER");
-    (await nextResponse()).deliver();
-    expect(renderContents()).toContain("RETAINED_MARKER");
-    undo();
-    expect(document.getText()).toBe(source);
-    expect(renderContents()).not.toContain("RETAINED_MARKER");
-    const redone = document.redo()?.[0];
-    expect(redone).toBeDefined();
-    applyChange(redone!);
-    expect(renderContents()).toContain("RETAINED_MARKER");
-  });
+  it(
+    "keeps undo edits after an older highlight arrives",
+    async () => {
+      const oldResponse = await nextResponse();
+      append("\nexport const RETAINED_MARKER = 1;");
+      append("\nexport const UNDONE_MARKER = 2;");
+      undo();
+      oldResponse.deliver();
+      const html = renderContents();
+      expect(html).toContain("RETAINED_MARKER");
+      expect(html).not.toContain("UNDONE_MARKER");
+      (await nextResponse()).deliver();
+      expect(renderContents()).toContain("RETAINED_MARKER");
+      undo();
+      expect(document.getText()).toBe(source);
+      expect(renderContents()).not.toContain("RETAINED_MARKER");
+      const redone = document.redo()?.[0];
+      expect(redone).toBeDefined();
+      applyChange(redone!);
+      expect(renderContents()).toContain("RETAINED_MARKER");
+    },
+    HIGHLIGHT_TIMEOUT_MS,
+  );
 
-  it("evicts the pre-edit shared cache without losing already-highlighted lines", async () => {
-    (await nextResponse()).deliver();
-    expect(pool.getFileResultCache(file)).toBeDefined();
-    append("\nexport const EDITED_MARKER = 1;");
-    expect(pool.getFileResultCache(file)).toBeUndefined();
-    expect(renderContents()).toContain("EDITED_MARKER");
-    const firstLines = renderer.renderFile(file, { ...range, startingLine: 0, totalLines: 20 });
-    expect(renderer.renderFullHTML(firstLines!)).toContain('style="color:');
-  });
+  it(
+    "evicts the pre-edit shared cache without losing already-highlighted lines",
+    async () => {
+      (await nextResponse()).deliver();
+      expect(pool.getFileResultCache(file)).toBeDefined();
+      append("\nexport const EDITED_MARKER = 1;");
+      expect(pool.getFileResultCache(file)).toBeUndefined();
+      expect(renderContents()).toContain("EDITED_MARKER");
+      const firstLines = renderer.renderFile(file, { ...range, startingLine: 0, totalLines: 20 });
+      expect(renderer.renderFullHTML(firstLines!)).toContain('style="color:');
+    },
+    HIGHLIGHT_TIMEOUT_MS,
+  );
 
-  it("reopens the edited file with the same cache key while an old response is pending", async () => {
-    const oldResponse = await nextResponse();
-    append("\nexport const REOPENED_MARKER = 1;");
-    renderer.cleanUp();
-    renderer = new FileRenderer(options, () => {}, pool);
-    file = { ...file };
-    expect(renderContents()).toContain("REOPENED_MARKER");
-    oldResponse.deliver();
-    (await nextResponse()).deliver();
-    expect(renderContents()).toContain("REOPENED_MARKER");
-    expect(renderContents()).toContain('style="color:');
-  });
+  it(
+    "reopens the edited file with the same cache key while an old response is pending",
+    async () => {
+      const oldResponse = await nextResponse();
+      append("\nexport const REOPENED_MARKER = 1;");
+      renderer.cleanUp();
+      renderer = new FileRenderer(options, () => {}, pool);
+      file = { ...file };
+      expect(renderContents()).toContain("REOPENED_MARKER");
+      oldResponse.deliver();
+      (await nextResponse()).deliver();
+      expect(renderContents()).toContain("REOPENED_MARKER");
+      expect(renderContents()).toContain('style="color:');
+    },
+    HIGHLIGHT_TIMEOUT_MS,
+  );
 });

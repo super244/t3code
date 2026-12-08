@@ -10,6 +10,26 @@ export interface ArchivedSnapshotEntry {
   readonly snapshot: OrchestrationShellSnapshot;
 }
 
+export const ARCHIVED_DATE_WINDOWS = [
+  { days: 0, label: "Any time" },
+  { days: 7, label: "Last 7 days" },
+  { days: 30, label: "Last 30 days" },
+  { days: 90, label: "Last 90 days" },
+] as const;
+export type ArchiveDateDays = (typeof ARCHIVED_DATE_WINDOWS)[number]["days"];
+export interface ArchiveDateFilter {
+  readonly days: ArchiveDateDays;
+  readonly asOf: number;
+}
+
+export function matchesArchiveDate(archivedAt: string | null, filter?: ArchiveDateFilter): boolean {
+  if (!filter || filter.days === 0) return true;
+  const time = archivedAt === null ? NaN : Date.parse(archivedAt);
+  return (
+    Number.isFinite(time) && time <= filter.asOf && time >= filter.asOf - filter.days * 86_400_000
+  );
+}
+
 export interface ArchivedThreadSnapshotsState {
   readonly snapshots: ReadonlyArray<ArchivedSnapshotEntry>;
   readonly error: string | null;

@@ -1,3 +1,4 @@
+/* agent-watermark: model=unexposed; effort=unexposed; duration=8m; seat=codex; date=2026-11-21 */
 /* agent-watermark: model=claude-opus-5-5; effort=low; duration=30m; seat=claude-code; date=2026-10-28 */
 /* agent-watermark: model=gpt-6.1-sol; effort=high; duration=20m; seat=codex; date=2026-10-17 */
 /* agent-watermark: model=gpt-6.1-sol; effort=high; duration=7m; seat=codex; date=2026-10-15 */
@@ -73,6 +74,7 @@ import {
   dedupeWithinFile,
   encodeScanCache,
   pruneScanCache,
+  type CachedFile,
   type ScanCache,
   type WithinFileSeen,
 } from "./usageScanCache.ts";
@@ -172,6 +174,9 @@ export const make = Effect.gen(function* () {
   const fileCache: ScanCache = new Map();
   let cacheDirty = false;
   const history: ScanCache = new Map();
+  // A cache hit reuses the immutable parse entry. Remember which durable history
+  // entry it produced without keeping pruned cache entries alive.
+  const mergedHistory = new WeakMap<CachedFile, CachedFile>();
   // Older ledgers collapsed Claude rows; replace that evidence when raw files return.
   const collapsedClaudeFiles = new Set<string>();
   let historyDirty = false;
@@ -545,7 +550,7 @@ export const make = Effect.gen(function* () {
     size: number,
     mtimeMs: number,
     provider: UsageProviderKind,
-  ): Effect.Effect<{ records: readonly UsageRecord[]; malformedRecords: number } | null> =>
+  ): Effect.Effect<CachedFile | null> =>
     Effect.gen(function* () {
       const cached = fileCache.get(filePath);
       // Provider is part of the identity: if both providers were ever pointed
@@ -556,13 +561,7 @@ export const make = Effect.gen(function* () {
         cached.mtimeMs === mtimeMs &&
         cached.provider === provider
       ) {
-        return {
-          records:
-            cached.tailRecords.length === 0
-              ? cached.records
-              : [...cached.records, ...cached.tailRecords],
-          malformedRecords: cached.malformedRecords ?? 0,
-        };
+        return cached;
       }
 
       // Only a strictly grown file may resume. Same size with a new mtime, or
@@ -590,7 +589,7 @@ export const make = Effect.gen(function* () {
 
       const malformedRecords =
         (parsed.resumed ? (cached?.malformedRecords ?? 0) : 0) + (parsed.malformedRecords ?? 0);
-      fileCache.set(filePath, {
+      const entry = {
         size,
         mtimeMs,
         provider,
@@ -598,13 +597,17 @@ export const make = Effect.gen(function* () {
         tailRecords,
         malformedRecords,
         position: parsed.position,
-      });
-      cacheDirty = true;
-      return {
-        records: tailRecords.length === 0 ? records : [...records, ...tailRecords],
-        malformedRecords,
       };
+      fileCache.set(filePath, entry);
+      cacheDirty = true;
+      return entry;
     });
+
+  interface ScannedFile {
+    readonly path: string;
+    readonly records: readonly UsageRecord[];
+    readonly cacheEntry?: CachedFile;
+  }
 
   /** One provider directory's walk and parse, before rates are involved. */
   interface ScannedDir {
@@ -615,9 +618,7 @@ export const make = Effect.gen(function* () {
     readonly malformedRecords: number;
     readonly retainedFiles?: number;
     /** Parsed records per file, or `null` when the directory does not exist. */
-    readonly files:
-      | readonly { readonly path: string; readonly records: readonly UsageRecord[] }[]
-      | null;
+    readonly files: readonly ScannedFile[] | null;
   }
 
   const collectDirs = Effect.fn("UsageService.collectDirs")(function* (
@@ -674,12 +675,23 @@ export const make = Effect.gen(function* () {
       const files = yield* Effect.promise(() =>
         listTranscriptFiles(dir, windowStartMs, listOptions),
       );
-      const parsedFiles: { path: string; records: readonly UsageRecord[] }[] = [];
+      const parsedFiles: ScannedFile[] = [];
       for (const file of files) {
-        const parsed = yield* readFileRecords(file.path, file.size, file.mtimeMs, provider);
-        if (parsed === null) readFailures += 1;
-        malformedRecords += parsed?.malformedRecords ?? 0;
-        parsedFiles.push({ path: file.path, records: parsed?.records ?? [] });
+        const cacheEntry = yield* readFileRecords(file.path, file.size, file.mtimeMs, provider);
+        if (cacheEntry === null) {
+          readFailures += 1;
+          parsedFiles.push({ path: file.path, records: [] });
+          continue;
+        }
+        malformedRecords += cacheEntry.malformedRecords ?? 0;
+        parsedFiles.push({
+          path: file.path,
+          records:
+            cacheEntry.tailRecords.length === 0
+              ? cacheEntry.records
+              : [...cacheEntry.records, ...cacheEntry.tailRecords],
+          cacheEntry,
+        });
       }
       scanned.push({ provider, dir, volumeId, readFailures, malformedRecords, files: parsedFiles });
     }
@@ -691,6 +703,10 @@ export const make = Effect.gen(function* () {
           const parsed = fileCache.get(file.path);
           if (!parsed) return file;
           const old = history.get(file.path);
+          const latestParse = file.cacheEntry === parsed;
+          if (latestParse && old && mergedHistory.get(parsed) === old) {
+            return { path: file.path, records: old.records };
+          }
           const currentKeys = new Set(file.records.map((record) => record.dedupeKey));
           const prior =
             old && !collapsedClaudeFiles.has(file.path) ? [...old.records, ...old.tailRecords] : [];
@@ -705,9 +721,12 @@ export const make = Effect.gen(function* () {
               : prior;
           const records = mergeUsageHistoryRecords(retained, file.records);
           collapsedClaudeFiles.delete(file.path);
-          history.set(file.path, { ...parsed, records, tailRecords: [] });
+          const next = { ...parsed, records, tailRecords: [] };
+          history.set(file.path, next);
+          if (latestParse) mergedHistory.set(parsed, next);
+          historyGeneration += 1;
           historyDirty = true;
-          return { ...file, records };
+          return { path: file.path, records };
         }) ?? null,
     }));
     return withHistory.map((source) => {

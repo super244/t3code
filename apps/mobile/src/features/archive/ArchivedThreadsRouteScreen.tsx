@@ -1,4 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts";
+import type { ArchiveDateDays, ArchiveDateFilter } from "@t3tools/client-runtime/state/threads";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 import { useFocusEffect } from "@react-navigation/native";
@@ -21,6 +22,7 @@ export function ArchivedThreadsRouteScreen() {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedEnvironmentId, setSelectedEnvironmentId] = useState<EnvironmentId | null>(null);
   const [sortOrder, setSortOrder] = useState<ArchivedThreadSortOrder>("newest");
+  const [dateFilter, setDateFilter] = useState<ArchiveDateFilter>({ days: 0, asOf: 0 });
   const environments = useMemo<ReadonlyArray<ArchivedThreadsHeaderEnvironment>>(
     () =>
       Arr.sort(
@@ -54,8 +56,13 @@ export function ArchivedThreadsRouteScreen() {
         environmentId: selectedEnvironmentId,
         searchQuery,
         sortOrder,
+        dateFilter,
       }),
-    [environmentLabels, searchQuery, selectedEnvironmentId, snapshots, sortOrder],
+    [dateFilter, environmentLabels, searchQuery, selectedEnvironmentId, snapshots, sortOrder],
+  );
+  const selectArchiveDate = useCallback(
+    (days: ArchiveDateDays) => setDateFilter({ days, asOf: Date.now() }),
+    [],
   );
   const refreshChangedEnvironment = useCallback(
     (thread: { readonly environmentId: EnvironmentId }) => {
@@ -74,6 +81,8 @@ export function ArchivedThreadsRouteScreen() {
 
   return (
     <ArchivedThreadsScreen
+      dateDays={dateFilter.days}
+      onArchiveDateChange={selectArchiveDate}
       environments={environments}
       error={error}
       groups={groups}

@@ -1,3 +1,4 @@
+/* agent-watermark: model=unexposed; effort=unexposed; duration=12m; seat=codex; date=2026-11-21 */
 /* agent-watermark: model=gpt-6.1-sol; effort=high; duration=60m; seat=codex; date=2026-10-15 */
 /* agent-watermark: model=grok-4.7; effort=default; duration=40m; seat=cursor; date=2026-09-30 */
 // @effect-diagnostics nodeBuiltinImport:off
@@ -80,6 +81,7 @@ export interface TranscriptParseResult {
 export const GUARD_LENGTH = 64;
 const NEWLINE = 0x0a;
 const CARRIAGE_RETURN = 0x0d;
+const TRANSCRIPT_STAT_BATCH = 8;
 
 function fnv1a(buffer: Buffer): number {
   let hash = 0x811c9dc5;
@@ -134,6 +136,16 @@ export async function listTranscriptFiles(
     return found;
   }
 
+  // Queue only a small number of stats. Consume the results in traversal
+  // order so usage deduplication sees the same file ordering as before.
+  const pending: Promise<TranscriptFile | null | undefined>[] = [];
+  const flush = async () => {
+    for (const file of await Promise.all(pending)) {
+      if (file === null) options?.onError?.();
+      else if (file !== undefined) found.push(file);
+    }
+    pending.length = 0;
+  };
   const walk = async (dir: string): Promise<void> => {
     let entries;
     try {
@@ -155,19 +167,22 @@ export async function listTranscriptFiles(
       } else if (!entry.name.endsWith(".jsonl")) {
         continue;
       }
-      try {
-        const stats = await NodeFSP.stat(child);
-        if (stats.mtimeMs >= sinceMs) {
-          found.push({ path: child, size: stats.size, mtimeMs: stats.mtimeMs });
-        }
-      } catch {
-        options?.onError?.();
-        // Vanished between readdir and stat.
-      }
+      pending.push(
+        NodeFSP.stat(child).then(
+          (stats) =>
+            stats.mtimeMs >= sinceMs
+              ? { path: child, size: stats.size, mtimeMs: stats.mtimeMs }
+              : undefined,
+          // A file may vanish between readdir and stat.
+          () => null,
+        ),
+      );
+      if (pending.length === TRANSCRIPT_STAT_BATCH) await flush();
     }
   };
 
   await walk(root);
+  await flush();
   return found;
 }
 

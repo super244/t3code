@@ -1,4 +1,8 @@
-import type { ArchivedSnapshotEntry } from "@t3tools/client-runtime/state/threads";
+import {
+  matchesArchiveDate,
+  type ArchiveDateFilter,
+  type ArchivedSnapshotEntry,
+} from "@t3tools/client-runtime/state/threads";
 import {
   scopeProject,
   scopeThreadShell,
@@ -34,6 +38,7 @@ export function buildArchivedThreadGroups(input: {
   readonly environmentId: EnvironmentId | null;
   readonly searchQuery: string;
   readonly sortOrder: ArchivedThreadSortOrder;
+  readonly dateFilter?: ArchiveDateFilter;
 }): ReadonlyArray<ArchivedThreadGroup> {
   const query = input.searchQuery.trim().toLocaleLowerCase();
   const groups: ArchivedThreadGroup[] = [];
@@ -46,7 +51,7 @@ export function buildArchivedThreadGroups(input: {
     const environmentLabel = input.environmentLabels[entry.environmentId] ?? null;
     const threadsByProjectId = new Map<string, EnvironmentThreadShell[]>();
     for (const thread of entry.snapshot.threads) {
-      if (thread.archivedAt === null) {
+      if (thread.archivedAt === null || !matchesArchiveDate(thread.archivedAt, input.dateFilter)) {
         continue;
       }
       const threads = threadsByProjectId.get(thread.projectId) ?? [];

@@ -1,8 +1,9 @@
 /* agent-watermark: model=claude-opus-5-5; effort=low; duration=25m; seat=claude-code; date=2026-11-09 */
+/* agent-watermark: model=unexposed; effort=unexposed; duration=3m; seat=codex; date=2026-11-21 */
 import "vite-plus/test/config";
 import { defineConfig, mergeConfig } from "vite-plus";
 
-import baseConfig from "../../vite.config.ts";
+import baseConfig, { testExcludes } from "../../vite.config.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
 import packageJson from "./package.json" with { type: "json" };
 
@@ -26,15 +27,6 @@ const CONCURRENT_TEST_FILES = [
   "src/provider/Layers/GrokAdapter.test.ts",
   "src/provider/acp/AcpJsonRpcConnection.test.ts",
 ];
-// A project's `exclude` replaces the inherited one, so restate the root's.
-const SHARED_EXCLUDES = [
-  "**/.repos/**",
-  "**/node_modules/**",
-  "**/dist/**",
-  "**/dist-electron/**",
-  "**/.{idea,git,cache,output,temp}/**",
-];
-
 const repoEnv = loadRepoEnv();
 const cliBuildChannel = packageJson.version.includes("-nightly.") ? "nightly" : "latest";
 
@@ -108,7 +100,7 @@ export default mergeConfig(
       projects: [
         {
           extends: true,
-          test: { name: "server", exclude: [...CONCURRENT_TEST_FILES, ...SHARED_EXCLUDES] },
+          test: { name: "server", exclude: [...CONCURRENT_TEST_FILES, ...testExcludes] },
         },
         {
           extends: true,

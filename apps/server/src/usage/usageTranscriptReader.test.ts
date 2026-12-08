@@ -1,3 +1,4 @@
+/* agent-watermark: model=unexposed; effort=unexposed; duration=12m; seat=codex; date=2026-11-21 */
 // @effect-diagnostics nodeBuiltinImport:off - resume coverage writes, appends
 // to, and truncates real transcript files byte-exactly, mirroring the reader's
 // own deliberate node:fs usage.
@@ -7,7 +8,7 @@ import * as NodePath from "node:path";
 
 import { afterEach, assert, beforeEach, describe, it } from "@effect/vitest";
 
-import { readTranscriptRecords } from "./usageTranscriptReader.ts";
+import { listTranscriptFiles, readTranscriptRecords } from "./usageTranscriptReader.ts";
 
 let dir: string;
 
@@ -59,6 +60,38 @@ function codexUsageLine(outputTokens: number, secondsOffset: number): string {
     },
   })}\n`;
 }
+
+describe("listTranscriptFiles", () => {
+  it("drains all stat batches and keeps exact-name, time and read-failure filters", async () => {
+    const nested = NodePath.join(dir, "nested");
+    await NodeFSP.mkdir(nested);
+    const names = Array.from({ length: 19 }, (_, index) => `new-${index}.jsonl`);
+    await Promise.all(
+      names.map((name) => NodeFSP.writeFile(NodePath.join(nested, name), "line\n")),
+    );
+    const old = NodePath.join(nested, "old.jsonl");
+    await NodeFSP.writeFile(old, "old\n");
+    await NodeFSP.utimes(old, 1, 1);
+    await NodeFSP.writeFile(NodePath.join(nested, "other.csv"), "ignored\n");
+    await NodeFSP.symlink(NodePath.join(nested, "missing"), NodePath.join(nested, "broken.jsonl"));
+
+    let failures = 0;
+    const onError = () => {
+      failures += 1;
+    };
+    const files = await listTranscriptFiles(dir, 2000, { onError });
+    assert.deepStrictEqual(files.map((file) => NodePath.basename(file.path)).sort(), names.sort());
+    assert.strictEqual(failures, 1);
+
+    failures = 0;
+    const filtered = await listTranscriptFiles(dir, 2000, { fileName: "new-0.jsonl", onError });
+    assert.deepStrictEqual(
+      filtered.map((file) => file.path),
+      [NodePath.join(nested, "new-0.jsonl")],
+    );
+    assert.strictEqual(failures, 0);
+  });
+});
 
 describe("readTranscriptRecords resume", () => {
   it("parses only appended lines when resuming a grown file", async () => {

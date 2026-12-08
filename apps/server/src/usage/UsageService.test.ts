@@ -1,3 +1,4 @@
+/* agent-watermark: model=unexposed; effort=unexposed; duration=9m; seat=codex; date=2026-11-21 */
 /* agent-watermark: model=claude-opus-5-5; effort=low; duration=30m; seat=claude-code; date=2026-10-28 */
 /* agent-watermark: model=gpt-6.1-sol; effort=high; duration=7m; seat=codex; date=2026-10-15 */
 /* agent-watermark: model=gpt-6.1-sol; effort=high; duration=15m; seat=codex; date=2026-10-14 */
@@ -123,6 +124,33 @@ function totalOutputTokens(summary: { buckets: readonly { totals: { outputTokens
 }
 
 describe("UsageService", () => {
+  it.live("leaves the usage history file intact until transcript evidence changes", () =>
+    Effect.gen(function* () {
+      const { transcript, settings, home } = yield* setup;
+      const layers = serviceLayers({ prefix: "history-no-op", home, settings });
+      const config = yield* ServerConfig.ServerConfig.pipe(Effect.provide(layers));
+      const historyPath = NodePath.join(config.stateDir, "usage-history.json");
+      yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 17)));
+      const service = yield* UsageService.make.pipe(Effect.provide(layers));
+      assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 17);
+      const written = yield* Effect.promise(() => NodeFSP.stat(historyPath, { bigint: true }));
+
+      assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 17);
+      const unchanged = yield* Effect.promise(() => NodeFSP.stat(historyPath, { bigint: true }));
+      assert.strictEqual(unchanged.ino, written.ino);
+      assert.strictEqual(unchanged.mtimeNs, written.mtimeNs);
+
+      yield* Effect.promise(() => NodeFSP.appendFile(transcript, claudeLine(2, 6)));
+      assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 23);
+      const updated = yield* Effect.promise(() => NodeFSP.stat(historyPath, { bigint: true }));
+      assert.notEqual(updated.ino, unchanged.ino);
+
+      yield* Effect.promise(() => NodeFSP.unlink(transcript));
+      const restarted = yield* UsageService.make.pipe(Effect.provide(layers));
+      assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 23);
+    }).pipe(Effect.scoped),
+  );
+
   it.live(
     "recovers removed transcripts from the legacy usage cache without requiring the old parse cache",
     () =>

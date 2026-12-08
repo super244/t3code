@@ -1,6 +1,16 @@
+/* agent-watermark: model=unexposed; effort=unexposed; duration=3m; seat=codex; date=2026-11-21 */
 import "vite-plus/test/config";
 import { defineConfig } from "vite-plus";
 import * as NodeURL from "node:url";
+
+export const testExcludes = [
+  "**/.repos/**",
+  "**/.claude/worktrees/**",
+  "**/node_modules/**",
+  "**/dist/**",
+  "**/dist-electron/**",
+  "**/.{idea,git,cache,output,temp}/**",
+];
 
 export default defineConfig({
   resolve: {
@@ -10,13 +20,7 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    exclude: [
-      "**/.repos/**",
-      "**/node_modules/**",
-      "**/dist/**",
-      "**/dist-electron/**",
-      "**/.{idea,git,cache,output,temp}/**",
-    ],
+    exclude: testExcludes,
     hookTimeout: 60_000,
     testTimeout: 60_000,
     setupFiles: [

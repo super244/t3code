@@ -1,3 +1,4 @@
+<!-- agent-watermark: model=claude-opus-4-6; effort=lite; duration=5m; seat=manus; date=2026-11-26 -->
 <!-- agent-watermark: model=gpt-6.1-sol; effort=high; duration=29m; seat=codex; date=2026-11-13 -->
 <!-- agent-watermark: model=gpt-6.1-sol; effort=high; duration=23m; seat=codex; date=2026-10-26 -->
 <!-- agent-watermark: model=opus-5.5; effort=high; duration=95m; seat=claude-code; date=2026-10-22 -->
@@ -25,6 +26,10 @@
 
 # CONTEXT — t3code
 
+> **Verified 2026-11-26 (observed on disk and via `lsof`; no test run):** external contributing fork of `pingdotgg/t3code`, not a MyLifeOS product. Registry lifecycle: **WIP**. Source version on disk: `0.0.40` (`apps/desktop`, `apps/server`, `apps/web`, `packages/contracts` `package.json`; the root `package.json` has no version field). Last source activity: 2026-11-18 (`ab0ae2649b`). Installed on this Mac: `T3 Code (Nightly).app` 0.1.12-nightly.20261120.4994; the `T3 Code Alpha` build named in the changelog is not present in `/Applications`.
+>
+> **Ports (not running as of 2026-11-26):** the defaults `:3773` (server, `DEFAULT_PORT` in `apps/server/src/config.ts`) and `:5733` (dev web) are **not listening** today, and no T3 Code server process is running. The changelog's `:3774` (installed Alpha backend) and `:13773` / `:5733` (isolated race QA) are dated 2026-10 and are not running today either. These are configured or historical ports, not failures.
+
 ## Audit snapshot — 2026-11-13
 
 Registry lifecycle: **WIP** (the registry remains authoritative). Configured gate `pnpm typecheck && pnpm lint && VITEST_MAX_WORKERS=6 pnpm test`: **pass** on the working copy. See [portfolio coverage](../../../docs/audits/2026-11-13/COVERAGE.md) and [weekly delivery/productivity findings](../../../docs/audits/2026-11-13/REPORT.md). A passing source gate does not establish installed activation, real-provider/device behavior, customer delivery or measured personal time savings. Historical feature and verification entries below retain their original dates and scope. This snapshot refreshes inventory/verification context; it does not claim a line-by-line review of every historical statement.
@@ -32,7 +37,7 @@ Registry lifecycle: **WIP** (the registry remains authoritative). Configured gat
 Security repair: 13 source/metadata/patch files landed after isolated validation on Node 24.22.1/pnpm 11.10.0. All 15 typecheck tasks, lint and 14 test tasks passed (15,513 tests, 53 skipped); marketing/web/server builds and Expo configuration loading passed. Four legacy dependency families have explicit backports; raw audit remains 0 critical / 4 high / 2 moderate / 1 low with mechanism-specific evidence in the audit report. All 660 lint warning records match the pre-remediation baseline. Final redundant server Croner ownership cleanup passed scoped dependency analysis, three owner tests and a fresh bundle. Canonical installed modules, live userdata and apps were unchanged. Maintenance details: [dependency security](docs/dependency-security.md).
 
 > Agents: read this before touching code in this project.
-> **Status:** external clone — contributing fork | **Last updated:** 2026-10-12
+> **Status:** external clone — contributing fork (registry lifecycle WIP) | **Version on disk:** 0.0.40 | **Last updated:** 2026-11-26
 > **Linear:** —
 
 ## What this is
@@ -68,6 +73,8 @@ docs/           # Project documentation
 ```
 
 ## Changelog
+
+**2026-12-02 — Archived date filter.** Settings → Archived threads can show all retained threads or limit the list to the past 7, 30, or 90 days. Web and Electron use the same archived-at rule as native mobile. Mobile combines it with its existing search, environment and sort controls. Reviewed in source. Client behavior and builds were not run for this addition.
 
 **2026-10-22 — Persistent memory (branch `claude/v1-t3code-3664a7`).** Luca asked for features he uses (layout, scheduled tasks, skills, memory, accurate usage/cost) rather than Race. Memory: per-project and "Everywhere" facts in `userdata/memory.json`; every new provider session (all six harnesses) gets the newest entries prepended to its first prompt (`ProviderService.sendTurn`, once per session); agents get `remember` / `recall` / `forget` on the `t3-code` MCP server; Settings → Memory and a Memory section on the project home page add, edit and forget entries. Tested (store, rules, MCP grant, injection once per session); saving from Settings verified live. Not verified live: a real agent answering from memory and an agent calling `remember` (the run was stopped). Mobile has no memory screen yet. Skills editing and usage-accuracy work were started in separate worktrees and stopped unfinished; not on this branch.
 

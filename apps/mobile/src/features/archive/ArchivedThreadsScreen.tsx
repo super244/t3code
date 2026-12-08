@@ -3,6 +3,7 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import { LegendList } from "@legendapp/list/react-native";
+import { ARCHIVED_DATE_WINDOWS, type ArchiveDateDays } from "@t3tools/client-runtime/state/threads";
 import {
   type EnvironmentId,
   type EnvironmentMachineKind,
@@ -510,6 +511,8 @@ function ArchiveError(props: { readonly message: string; readonly onRetry: () =>
 }
 
 export function ArchivedThreadsScreen(props: {
+  readonly dateDays?: ArchiveDateDays;
+  readonly onArchiveDateChange?: (days: ArchiveDateDays) => void;
   readonly environments: ReadonlyArray<ArchivedThreadsHeaderEnvironment>;
   readonly error: string | null;
   readonly groups: ReadonlyArray<ArchivedThreadGroup>;
@@ -574,7 +577,10 @@ export function ArchivedThreadsScreen(props: {
     }
   }, []);
   const isInitialLoad = props.isLoading && props.groups.length === 0 && props.error === null;
-  const isFiltered = props.searchQuery.trim().length > 0 || props.selectedEnvironmentId !== null;
+  const isFiltered =
+    props.searchQuery.trim().length > 0 ||
+    props.selectedEnvironmentId !== null ||
+    Boolean(props.dateDays);
   const renderListItem = useCallback(
     ({ item }: { item: ArchivedThreadListItem }) => {
       if (item.kind === "project") {
@@ -625,7 +631,7 @@ export function ArchivedThreadsScreen(props: {
       <EmptyState
         detail={
           isFiltered
-            ? "Try another search or environment."
+            ? "Try another search, environment, or archived date range."
             : "Threads you archive will appear here."
         }
         title={isFiltered ? "No matching threads" : "No archived threads"}
@@ -663,7 +669,38 @@ export function ArchivedThreadsScreen(props: {
           keyExtractor={(item) => item.key}
           ListEmptyComponent={listEmptyComponent}
           ListHeaderComponent={
-            props.error ? <ArchiveError message={props.error} onRetry={props.onRefresh} /> : null
+            <>
+              {props.error ? (
+                <ArchiveError message={props.error} onRetry={props.onRefresh} />
+              ) : null}
+              {props.onArchiveDateChange ? (
+                <View className="gap-2 py-3">
+                  <Text className="text-xs font-t3-medium text-foreground-muted">
+                    Archived date
+                  </Text>
+                  <View className="flex-row flex-wrap gap-2">
+                    {ARCHIVED_DATE_WINDOWS.map(({ days, label }) => {
+                      const selected = (props.dateDays ?? 0) === days;
+                      return (
+                        <Pressable
+                          key={days}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected }}
+                          onPress={() => props.onArchiveDateChange?.(days)}
+                          className={
+                            selected
+                              ? "rounded-full border border-accent-icon bg-card px-3 py-2"
+                              : "rounded-full border border-separator bg-card px-3 py-2"
+                          }
+                        >
+                          <Text className="text-xs">{label}</Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
+              ) : null}
+            </>
           }
           onScrollBeginDrag={() => openSwipeableRef.current?.close()}
           refreshControl={

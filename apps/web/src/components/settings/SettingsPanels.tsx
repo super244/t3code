@@ -95,6 +95,11 @@ import {
 import { useProjects } from "../../state/entities";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
+import {
+  ARCHIVED_DATE_WINDOWS,
+  matchesArchiveDate,
+  type ArchiveDateFilter,
+} from "@t3tools/client-runtime/state/threads";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
@@ -2878,6 +2883,7 @@ export function GeneralSettingsPanel() {
 
 export function ArchivedThreadsPanel() {
   const projects = useProjects();
+  const [dateFilter, setDateFilter] = useState<ArchiveDateFilter>({ days: 0, asOf: 0 });
   const { unarchiveThread, confirmAndDeleteThread } = useThreadActions();
   const environmentIds = useMemo(
     () => [...new Set(projects.map((project) => project.environmentId))],
@@ -2899,10 +2905,12 @@ export function ArchivedThreadsPanel() {
       ),
     );
     const threads = archivedSnapshots.flatMap(({ environmentId, snapshot }) =>
-      snapshot.threads.map((thread) => ({
-        ...thread,
-        environmentId,
-      })),
+      snapshot.threads
+        .filter((thread) => matchesArchiveDate(thread.archivedAt, dateFilter))
+        .map((thread) => ({
+          ...thread,
+          environmentId,
+        })),
     );
 
     const archivedProjects = Array.from(projectsByEnvironmentAndId.values());
@@ -2929,7 +2937,7 @@ export function ArchivedThreadsPanel() {
       }
     }
     return groups;
-  }, [archivedSnapshots]);
+  }, [archivedSnapshots, dateFilter]);
 
   const handleArchivedThreadContextMenu = useCallback(
     async (threadRef: ScopedThreadRef, position: { x: number; y: number }) => {
@@ -2981,12 +2989,36 @@ export function ArchivedThreadsPanel() {
 
   return (
     <SettingsPageContainer>
+      <SettingsSection
+        id={searchableSetting("archive").id}
+        title={searchableSetting("archive").title}
+        description="Threads you archive wait here until you unarchive them."
+      >
+        <SettingsRow
+          title="Archived date"
+          control={
+            <select
+              aria-label="Archived date"
+              className="rounded-md border bg-background px-2 py-1.5 text-sm"
+              value={String(dateFilter.days)}
+              onChange={(event) => {
+                const choice = ARCHIVED_DATE_WINDOWS.find(
+                  (option) => String(option.days) === event.target.value,
+                );
+                if (choice) setDateFilter({ days: choice.days, asOf: Date.now() });
+              }}
+            >
+              {ARCHIVED_DATE_WINDOWS.map((option) => (
+                <option key={option.days} value={option.days}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          }
+        />
+      </SettingsSection>
       {archivedGroups.length === 0 ? (
-        <SettingsSection
-          id={isLoadingArchive ? undefined : searchableSetting("archive").id}
-          title={searchableSetting("archive").title}
-          description="Threads you archive wait here until you unarchive them."
-        >
+        <SettingsSection title="Archive results">
           <SettingsRow
             title={
               <span className="inline-flex items-center gap-2">
@@ -2999,22 +3031,25 @@ export function ArchivedThreadsPanel() {
                   ? "Loading archived threads"
                   : archiveError
                     ? "Could not load archived threads"
-                    : "No archived threads"}
+                    : dateFilter.days
+                      ? "No threads archived in this range"
+                      : "No archived threads"}
               </span>
             }
             description={
               isLoadingArchive
                 ? "Checking connected environments."
                 : (archiveError ??
-                  "Use Archive thread in a thread's menu in the sidebar to move it here.")
+                  (dateFilter.days
+                    ? "Choose a wider archived date range."
+                    : "Use Archive thread in a thread's menu in the sidebar to move it here."))
             }
           />
         </SettingsSection>
       ) : (
-        archivedGroups.map(({ project, threads: projectThreads }, index) => (
+        archivedGroups.map(({ project, threads: projectThreads }) => (
           <SettingsSection
             key={project.id}
-            id={index === 0 ? searchableSetting("archive").id : undefined}
             title={project.title}
             description={`${projectThreads.length} archived ${projectThreads.length === 1 ? "thread" : "threads"}`}
             icon={<ProjectFavicon project={project} />}
